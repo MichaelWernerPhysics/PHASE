@@ -13,6 +13,16 @@
 PHASE computes the phase shifts of light-pulse atom interferometers numerically. It propagates both arms of an interferometer through the gravitational field
 with 45-digit `Decimal` precision and returns the propagation, separation and laser phase, without the approximations of the usual analytic derivations.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/mzi_figure_dark.png">
+    <img src="docs/images/mzi_figure.png" alt="Trajectories of both arms of a Mach-Zehnder atom interferometer in a fountain and their separation in mm" width="100%">
+  </picture>
+  <br>
+  <em>The Mach-Zehnder gravimeter of the <a href="#quickstart">quickstart</a> (T = 1 s, launched with 10 m/s), computed with PHASE.
+  Left: both arms in the fountain. Right: both arms relative to their midpoint.</em>
+</p>
+
 ## What PHASE can do
 
 - **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, as instantaneous n-photon kicks) and relaunches.
