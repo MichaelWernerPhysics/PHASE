@@ -1,6 +1,14 @@
-# PHASE
+<!-- markdownlint-disable MD033 MD041 -->
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/phase_logo_dark.png">
+    <img src="docs/images/phase_logo.png" alt="PHASE" width="260">
+  </picture>
+</p>
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24396681.svg)](https://doi.org/10.5281/zenodo.24396681)
+<p align="center">
+  <a href="https://doi.org/10.5281/zenodo.24396681"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24396681.svg" alt="DOI"></a>
+</p>
 
 PHASE computes the phase shifts of light-pulse atom interferometers numerically. It propagates both arms of an interferometer through the gravitational field
 with 45-digit `Decimal` precision and returns the propagation, separation and laser phase, without the approximations of the usual analytic derivations.
