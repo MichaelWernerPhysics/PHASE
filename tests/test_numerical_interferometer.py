@@ -214,13 +214,13 @@ def test_photon_atom_interaction_time_raises_if_photon_already_passed(photon_hei
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ''' Run a MZI as a gravimeter and estimate the value of g from phase / (-N k T^2).
-Without FSL and in a homogeneous field, the result has to be exact (up to Decimal precision). '''
+Without FSL and in a homogeneous field, the result has to be exact up to the rounding of the Decimal arithmetic (below 1e-33 for these cases). '''
 @pytest.mark.parametrize("n", [1, 2, 3])
 @pytest.mark.parametrize("T", [Decimal("0.1"), Decimal("0.5"), Decimal(1)])
 def test_mzi_measures_g(T, n):
     phase = total_phase(interferometer = mzi(T = T, n = n))
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_clock, T = T), reference = DEFAULT_G) < 1e-12
+    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_clock, T = T), reference = DEFAULT_G) < 1e-30
 
 
 ''' Single photon clock MZI with the light travelling in the direction s (+1 = up, -1 = down). The MZI measures - s k g T^2 (1 + O(1/c)).
