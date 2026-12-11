@@ -52,9 +52,10 @@ import scipy.constants as scp
 from phase import mach_zehnder, numerical_phases, DEFAULT_G
 
 k_eff = Decimal(4 * scp.pi / 780e-9)            # Rb-87 Raman transition: k_eff = 2 x 2 pi / 780 nm
+T = Decimal(1)                                  # Time between the pulses in s
 
-# Beam splitter - mirror - beam splitter with T = 1 s. Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2.
-mzi = mach_zehnder(T = 1, k_vector = [k_eff / 2, k_eff / 2])
+# Beam splitter - mirror - beam splitter. Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2.
+mzi = mach_zehnder(T = T, k_vector = [k_eff / 2, k_eff / 2])
 
 phases = numerical_phases(
     interferometer = mzi,
@@ -64,7 +65,7 @@ phases = numerical_phases(
 )
 
 total_phase = phases[0] + phases[1] + phases[2]  # Propagation + separation + laser phase in rad
-print(f"{float(total_phase):.6e} rad, compared to -k_eff g T^2 = {float(-k_eff * DEFAULT_G):.6e} rad")
+print(f"{float(total_phase):.6e} rad, compared to -k_eff g T^2 = {float(-k_eff * DEFAULT_G * T ** 2):.6e} rad")
 ```
 
 The tutorial [examples/phase_tutorial.py](examples/phase_tutorial.py) goes through the main features step by step and compares every result with the analytic expectation:
