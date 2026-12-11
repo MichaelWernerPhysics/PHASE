@@ -394,6 +394,28 @@ def test_butterfly_phase_vanishes_in_homogeneous_field(time_discretization: int)
     assert abs(phase) < Decimal("1e-25")
 
 
+''' Butterfly with the finite speed of light: the pulses reach the atoms (z_i - z_mirror) / c later, during which they move by v_i (z_i - z_mirror) / c.
+With the kick coefficients (+1, -2, +2, -1), the velocities (2gT, gT, -gT, -2gT) and the heights (0, 3/2 g T^2, 3/2 g T^2, 0) at the pulses, this gives -6 k g^2 T^3 / c.
+The mirror height drops out, since the sum of the kick coefficients times the velocities vanishes. The rest is of higher order in 1 / c. '''
+def test_butterfly_measures_the_light_travel_time() -> None:
+    T = Decimal("0.5")
+    butterfly = Interferometer(
+        name = "Butterfly",
+        time_intervals = [T, 2 * T, T],
+        upper_momentum = [0, 1, 0, 1, 0],
+        lower_momentum = [0, 0, 1, 0, 0],
+        upper_internal_state = ["g"] * 5,
+        lower_internal_state = ["g"] * 5,
+        interaction_type = ["Two_Photon"] * 4,
+        detunings = [0] * 4,
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, include_FSL_contribution = True)
+    expected = -6 * k_raman * DEFAULT_G ** 2 * T ** 3 / c
+
+    assert relative_deviation(value = phase, reference = expected) < 1e-8
+
+
 ''' Multi-diamond clock interferometer from the GW analysis: Q diamonds in a homogeneous field give Q times the MZI phase, i.e. phase = -Q N k g T^2.
 The launch velocity Q g T makes the fountain symmetric. For N > 1, the LMT happens in a single instant (see above). '''
 @pytest.mark.parametrize("n", [1, 2])
