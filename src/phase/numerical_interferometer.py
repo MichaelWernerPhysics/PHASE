@@ -1,7 +1,7 @@
 import functools
 import warnings
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from typing import Any, cast
 
 import scipy.constants as spc
@@ -16,6 +16,7 @@ from phase.classes import (
     TestMass,
     zeroGW,
 )
+from phase.decimal_additional_functions import precision
 from phase.gravitational_model import (
     DEFAULT_G,
     DEFAULT_GRAVITY_GRADIENT,
@@ -57,6 +58,17 @@ def accept_deprecated_gravity_model_names[**P, R](function: Callable[P, R]) -> C
         return function(*args, **kwargs)
 
     return cast(Callable[P, R], wrapper)
+
+
+def _with_phase_precision[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+    """ Use PHASE precision for photon travel times, propagation and phase arithmetic in every thread. """
+
+    @functools.wraps(function)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        with localcontext(prec = precision):
+            return function(*args, **kwargs)
+
+    return wrapper
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -160,6 +172,8 @@ def atom_velocity(
     )
 
 
+# The smallest steps in dt_list must still advance the time even when these functions are called directly.
+@_with_phase_precision
 def photon_atom_interaction_time(
     photon_start_height: Decimal,
     light_direction: str,
@@ -265,6 +279,7 @@ def photon_atom_interaction_time(
     return rel_time
 
 
+@_with_phase_precision
 def propagation_time_photon_full_baseline(
     height_upper: Decimal, height_lower: Decimal, time_counter: Decimal
 ) -> Decimal:
@@ -341,6 +356,7 @@ def validate_single_photon_pulses_with_fsl(
 
 # Function that calculates the numerical phase shift of an interferometer, given the initial conditions and the interferometer object and some numerical values for the calculation.
 @accept_deprecated_gravity_model_names
+@_with_phase_precision
 def numerical_phases(
     # Interferometer class object of interest.
     interferometer: Interferometer,
@@ -2992,6 +3008,7 @@ def numerical_phases(
 
 # Outputs the phase shift of a single interferometer and returns a specific phase shift origin, if requested
 @accept_deprecated_gravity_model_names
+@_with_phase_precision
 def num_phase_with_origin(
     interferometer: Interferometer,
     init_height: Decimal | float | int,
@@ -3080,6 +3097,7 @@ def check_same_laser_geometry(
 
 # Output the phase shift of a differential measurement between two interferometers
 @accept_deprecated_gravity_model_names
+@_with_phase_precision
 def numerical_differential_interferometer(
     interferometer_1: Interferometer,
     interferometer_2: Interferometer,
@@ -3168,6 +3186,7 @@ def numerical_differential_interferometer(
 
 
 @accept_deprecated_gravity_model_names
+@_with_phase_precision
 def numerical_same_interferometer_height_difference(
     interferometer: Interferometer,
     height_delta: Decimal,

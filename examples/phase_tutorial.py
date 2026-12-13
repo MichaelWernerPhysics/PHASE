@@ -13,7 +13,7 @@ Heights are measured upwards in m, g > 0 points downwards. By default, the laser
 # %% 0. Setup
 
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from phase import (
     numerical_same_interferometer_height_difference,
 )
 from phase.classes import location
+from phase.decimal_additional_functions import precision
 from phase.earth_moon_gravity_model import acceleration as tidal_acceleration
 
 if __name__ == "__main__":
@@ -61,7 +62,8 @@ OUTPUT_DIRECTORY = Path(__file__).resolve().parent if "__file__" in globals() el
 
 def total(phases: list) -> Decimal:
     """ Total phase: propagation + separation + kick phase. """
-    return phases[0] + phases[1] + phases[2]
+    with localcontext(prec = precision):
+        return phases[0] + phases[1] + phases[2]
 
 
 def compare(label: str, numerical: Decimal, analytical: Decimal) -> None:

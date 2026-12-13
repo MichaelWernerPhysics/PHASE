@@ -47,7 +47,7 @@ Without pixi, `pip install -e .` installs PHASE and its dependencies into an exi
 ## Quickstart
 
 ```python
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import scipy.constants as scp
 from phase import mach_zehnder, numerical_phases, DEFAULT_G
 
@@ -64,7 +64,8 @@ phases = numerical_phases(
     gravity_model = "constant gradient",
 )
 
-total_phase = phases[0] + phases[1] + phases[2]  # Propagation + separation + laser phase in rad
+with localcontext(prec = 45):
+    total_phase = phases[0] + phases[1] + phases[2]  # Propagation + separation + laser phase in rad
 print(f"{float(total_phase):.6e} rad, compared to -k_eff g T^2 = {float(-k_eff * DEFAULT_G * T ** 2):.6e} rad")
 ```
 
@@ -86,7 +87,9 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
-- **Accuracy:** The phases are evaluated with 45 significant digits, with `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
+- **Accuracy:** PHASE evaluates phases with 45 significant digits in each thread and leaves your `Decimal` precision unchanged.
+  Use `localcontext(prec = 45)` for your own arithmetic on the results, as in the quickstart.
+  The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
   first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), so the trajectory error only enters to second order:
   1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to about 1e-9 (relative), also for unequal pulse separations.
 
