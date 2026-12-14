@@ -772,19 +772,46 @@ def test_mirror_jitter_is_imprinted_at_the_pulses(k_1: Decimal, k_2: Decimal) ->
     assert total_phase(interferometer = single_photon, random_phases_mirror_jitter = random_phases) == total_phase(interferometer = single_photon)
 
 
-''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut. '''
-@pytest.mark.parametrize("noise_source, argument", [("Laser Phase", "random_phases_laser_noise"), ("Mirror Jitter", "random_phases_mirror_jitter")])
+''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut.
+Both lasers of two-photon pulses use the lines of the laser phase noise model. '''
+@pytest.mark.parametrize("noise_source, argument", [
+    ("Laser Phase", "random_phases_laser_noise"),
+    ("Laser Phase", "random_phases_laser_noise_2"),
+    ("Mirror Jitter", "random_phases_mirror_jitter"),
+])
 @pytest.mark.parametrize("difference", [-1, 1])
-def test_random_phases_need_one_phase_per_line(noise_source: str, argument: str, difference: int) -> None:
-    number_of_lines = len(lpn.frequencies_and_noise) if noise_source == "Laser Phase" else len(gm.frequencies_and_amplitudes)
-    interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+def test_random_phases_need_one_phase_per_line(noise_source, argument, difference):
+    interferometer = mzi(
+        T = 1,
+        n = 1,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
     interferometer.noise = [noise_source]
 
-    with pytest.raises(ValueError, match = f"{argument} needs one random phase per line of the noise model, i.e. {number_of_lines}"):
-        total_phase(interferometer = interferometer, **{argument: [0.0] * (number_of_lines + difference)})
+    # Two-photon pulses with laser phase noise need the random phases of both lasers.
+    if noise_source == "Laser Phase":
+        number_of_lines = len(lpn.frequencies_and_noise)
+        one_phase_per_line = dict(
+            random_phases_laser_noise = [0.0] * number_of_lines,
+            random_phases_laser_noise_2 = [0.0] * number_of_lines
+        )
+
+    else:
+        number_of_lines = len(gm.frequencies_and_amplitudes)
+        one_phase_per_line = dict(
+            random_phases_mirror_jitter = [0.0] * number_of_lines
+        )
+
+    # The same phases, but the tested argument has one phase too few or too many.
+    wrong_number_of_phases = dict(one_phase_per_line)
+    wrong_number_of_phases[argument] = [0.0] * (number_of_lines + difference)
+
+    with pytest.raises(ValueError, match = argument + " needs one random phase per line of the noise model, i.e. " + str(number_of_lines)):
+        total_phase(interferometer = interferometer, **wrong_number_of_phases)
 
     # One phase per line is accepted.
-    total_phase(interferometer = interferometer, **{argument: [0.0] * number_of_lines})
+    total_phase(interferometer = interferometer, **one_phase_per_line)
 
 
 ''' The number of lines is read at every call: set_white_phase_noise replaces the noise model, and the random phases have to follow it. '''
@@ -823,6 +850,273 @@ def test_laser_phase_noise_cancels_in_single_photon_gradiometer() -> None:
     noise_free_phase = numerical_same_interferometer_height_difference(**settings)
 
     assert abs(noisy_phase - noise_free_phase) < Decimal("1e-20")
+
+
+def two_photon_laser_noise_mzi(
+        T: Decimal | float | int = 1,
+        n: int = 1
+    ) -> Interferometer:
+
+    """ Two-photon MZI (k_1 = k_2 = k_eff / 2) with the laser phase noise switched on. """
+    interferometer = mzi(
+        T = T,
+        n = n,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.noise = ["Laser Phase"]
+
+    return interferometer
+
+
+def laser_2_noise_of_two_photon_mzi(
+        laser_phases_2: list[float],
+        n: int,
+        T: Decimal,
+        initial_height: Decimal,
+        initial_velocity: Decimal,
+        lower_laser_height: Decimal = Decimal(-1),
+        baseline: Decimal = Decimal(12)
+    ) -> Decimal:
+
+    """ Laser phase noise of laser 2 (direct beam) in the two-photon MZI of two_photon_laser_noise_mzi in a homogeneous field with the finite speed of light.
+    Laser 1 is emitted at 0, T and 2 T, travels down to the mirror and up to the atom. Laser 2 is emitted 2 (z - z_mirror) / c later, with the height z of the atom at the interaction.
+    The upper arm gets + n at 0 and - n at T, the lower arm + n at T and - n at 2 T. Each photon pair imprints p (phi_1 - phi_2), i.e. laser 2 enters with - p phi_2.
+    Here the kicks act at the pulse times instead of the interaction times. This changes the heights at T and 2 T by the travel time times the recoil velocity (~5e-10 m),
+    i.e. the emission times of laser 2 by ~3e-18 s, below the float resolution of the time in phase_noise (2e-16 s near 1 s). """
+    recoil_velocity = n * Decimal(scp.hbar / (87 * scp.proton_mass)) * k_raman
+    upper_laser_height = lower_laser_height + baseline
+
+    def emission_time_laser_2(
+            pulse_time: Decimal,
+            height: Decimal,
+            velocity: Decimal
+        ) -> Decimal:
+
+        """ The atom (at height and velocity at the pulse time) interacts after the travel time of laser 1, which depends on the height at the interaction. """
+        travel_time = Decimal(0)
+        interaction_height = height
+        for _ in range(5):
+            interaction_height = height + velocity * travel_time - DEFAULT_G * travel_time ** 2 / 2
+            travel_time = (upper_laser_height - 2 * lower_laser_height + interaction_height) / c
+
+        return pulse_time + 2 * (interaction_height - lower_laser_height) / c
+
+    def phi_2(time: Decimal) -> Decimal:
+        return phase_noise(
+            phase_noise_model_phases = laser_phases_2,
+            time = time
+        )
+
+    """ Heights and velocities of both arms at the pulses. Both arms meet again at 2 T. """
+    upper_height_T = initial_height + (initial_velocity + recoil_velocity) * T - DEFAULT_G * T ** 2 / 2
+    upper_velocity_T = initial_velocity + recoil_velocity - DEFAULT_G * T
+    lower_height_T = initial_height + initial_velocity * T - DEFAULT_G * T ** 2 / 2
+    lower_velocity_T = initial_velocity - DEFAULT_G * T
+    height_2T = initial_height + 2 * initial_velocity * T + recoil_velocity * T - 2 * DEFAULT_G * T ** 2
+    velocity_2T = initial_velocity + recoil_velocity - 2 * DEFAULT_G * T
+
+    emission_time_0 = emission_time_laser_2(
+        pulse_time = Decimal(0),
+        height = initial_height,
+        velocity = initial_velocity
+    )
+    emission_time_T_upper = emission_time_laser_2(
+        pulse_time = T,
+        height = upper_height_T,
+        velocity = upper_velocity_T
+    )
+    emission_time_T_lower = emission_time_laser_2(
+        pulse_time = T,
+        height = lower_height_T,
+        velocity = lower_velocity_T
+    )
+    emission_time_2T = emission_time_laser_2(
+        pulse_time = 2 * T,
+        height = height_2T,
+        velocity = velocity_2T
+    )
+
+    return - n * (phi_2(time = emission_time_0) - phi_2(time = emission_time_T_upper) - phi_2(time = emission_time_T_lower) + phi_2(time = emission_time_2T))
+
+
+''' Two-photon pulses: absorption from laser 1 (retro-reflected beam) and stimulated emission into laser 2 (direct beam), both lasers with independent noise of the same PSD.
+Without the finite speed of light, both are taken at the pulse times: n ((phi_1 - phi_2)(0) - 2 (phi_1 - phi_2)(T) + (phi_1 - phi_2)(2T)). '''
+def test_two_photon_laser_phase_noise_of_both_lasers_without_fsl():
+    n = 3
+    T = Decimal(1)
+    laser_phases_1 = random_laser_phases(seed = 1)
+    laser_phases_2 = random_laser_phases(seed = 2)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        random_phases_laser_noise = laser_phases_1,
+        random_phases_laser_noise_2 = laser_phases_2
+    )
+    noise_free_phase = total_phase(interferometer = interferometer)
+    noise = noisy_phase - noise_free_phase
+
+    def difference(time: Decimal) -> Decimal:
+
+        """ phi_1(t) - phi_2(t) """
+        noise_laser_1 = phase_noise(
+            phase_noise_model_phases = laser_phases_1,
+            time = time
+        )
+        noise_laser_2 = phase_noise(
+            phase_noise_model_phases = laser_phases_2,
+            time = time
+        )
+        return noise_laser_1 - noise_laser_2
+
+    expected = n * (difference(time = Decimal(0)) - 2 * difference(time = T) + difference(time = 2 * T))
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' With the finite speed of light, laser 1 is still taken at the emission times 0, T and 2T, laser 2 is emitted 2 (z_atom - z_mirror) / c later (see laser_2_noise_of_two_photon_mzi).
+Changing only one of both noise realizations separates both contributions. '''
+def test_two_photon_laser_phase_noise_emission_times_with_fsl():
+    n = 3
+    T = Decimal(1)
+    phases_1 = random_laser_phases(seed = 1)
+    other_phases_1 = random_laser_phases(seed = 2)
+    phases_2 = random_laser_phases(seed = 3)
+    other_phases_2 = random_laser_phases(seed = 4)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    def noisy_phase(
+            laser_phases_1: list[float],
+            laser_phases_2: list[float]
+        ) -> Decimal:
+
+        return total_phase(
+            interferometer = interferometer,
+            random_phases_laser_noise = laser_phases_1,
+            random_phases_laser_noise_2 = laser_phases_2,
+            include_FSL_contribution = True,
+            include_Doppler_effect = True
+        )
+
+    def phi(
+            laser_phases: list[float],
+            time: Decimal
+        ) -> Decimal:
+
+        return phase_noise(
+            phase_noise_model_phases = laser_phases,
+            time = time
+        )
+
+    """ Only the realization of laser 1 changes: The noise of laser 2 cancels, laser 1 enters at the emission times 0, T and 2 T with the weights n, - 2 n and n. """
+    laser_1_part = noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noisy_phase(laser_phases_1 = other_phases_1, laser_phases_2 = phases_2)
+
+    weights = [1, -2, 1]
+    expected_laser_1_part = Decimal(0)
+    for index in range(len(weights)):
+        time = index * T
+        expected_laser_1_part += n * weights[index] * (phi(laser_phases = phases_1, time = time) - phi(laser_phases = other_phases_1, time = time))
+
+    """ Only the realization of laser 2 changes: The noise of laser 1 cancels. """
+    laser_2_part = noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = other_phases_2)
+
+    laser_2_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = Decimal(10)
+    )
+    other_laser_2_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = other_phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = Decimal(10)
+    )
+    expected_laser_2_part = laser_2_noise - other_laser_2_noise
+
+    assert expected_laser_1_part != 0
+    assert expected_laser_2_part != 0
+    assert abs(laser_1_part - expected_laser_1_part) < 10 ** -20
+    assert abs(laser_2_part - expected_laser_2_part) < 10 ** -20
+
+
+''' Both ensembles of a two-photon gradiometer see laser 1 at the same emission times, its noise cancels. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, i.e. at different times for
+both ensembles (2 Delta z / c = 33 ns for Delta z = 5 m), and its noise does not cancel. With the default white noise up to 100 Hz, it is about 5e-11 rad here. '''
+def test_laser_phase_noise_does_not_cancel_in_two_photon_gradiometer():
+    n = 3
+    T = Decimal(1)
+    height_delta = Decimal(5)
+    initial_velocity = Decimal(10)
+    phases_1 = random_laser_phases(seed = 1)
+    other_phases_1 = random_laser_phases(seed = 2)
+    phases_2 = random_laser_phases(seed = 3)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    def gradiometer_phase(
+            laser_phases_1: list[float] | None,
+            laser_phases_2: list[float] | None
+        ) -> Decimal:
+
+        return numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = height_delta,
+            init_height = Decimal(0),
+            init_velocity = initial_velocity,
+            gravity_model = "homogeneous",
+            random_phases_laser_noise = laser_phases_1,
+            random_phases_laser_noise_2 = laser_phases_2
+        )
+
+    noise_free_phase = gradiometer_phase(
+        laser_phases_1 = None,
+        laser_phases_2 = None
+    )
+    noise = gradiometer_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noise_free_phase
+    other_noise = gradiometer_phase(laser_phases_1 = other_phases_1, laser_phases_2 = phases_2) - noise_free_phase
+    laser_1_part = noise - other_noise
+
+    """ The gradiometer phase is the lower minus the upper ensemble. The noise of laser 1 is the same in both ensembles and cancels, only laser 2 remains. """
+    lower_ensemble_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = initial_velocity
+    )
+    upper_ensemble_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = height_delta,
+        initial_velocity = initial_velocity
+    )
+    expected = lower_ensemble_noise - upper_ensemble_noise
+
+    assert abs(laser_1_part) < 10 ** -20
+    assert abs(expected) > 10 ** -11
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' Two-photon pulses with laser phase noise need the random phases of both lasers: The phases of laser 1 alone raise a ValueError. '''
+def test_two_photon_laser_phase_noise_needs_both_lasers():
+    with pytest.raises(ValueError, match = "random_phases_laser_noise_2"):
+        total_phase(
+            interferometer = two_photon_laser_noise_mzi(),
+            random_phases_laser_noise = random_laser_phases(seed = 1)
+        )
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

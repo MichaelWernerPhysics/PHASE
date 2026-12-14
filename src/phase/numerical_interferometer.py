@@ -359,8 +359,11 @@ def numerical_phases(
     # Time offset to let the AIF sequence not start at t=0, but at any other desired time, e.g. for time dependent signals such as gravitational waves or tides.
     absolute_time_offset: Decimal | float | int = Decimal(0),
     # Random phases of the laser phase noise, one per line of the laser phase noise model (see laser_phase_noise_model). Only used if "Laser Phase" is in the noise list of the interferometer.
-    # If None, the laser has no phase noise.
+    # If None, the laser has no phase noise. For two-photon pulses, these are the random phases of laser 1 (the retro-reflected beam).
     random_phases_laser_noise: list | None = None,
+    # Two-photon pulses: random phases of laser 2 (the direct beam), one per line of the same laser phase noise model. Both lasers are independent and follow the same PSD.
+    # Needed for two-photon pulses with laser phase noise, if random_phases_laser_noise is given. Not used for single photon pulses.
+    random_phases_laser_noise_2: list | None = None,
     # Random phases of the mirror jitter (vibrations of the retro-reflection mirror), one per line of the vibration spectrum (see gravitational_model). Only used if "Mirror Jitter" is in the noise list.
     # If None, the mirror does not move.
     random_phases_mirror_jitter: list | None = None,
@@ -483,10 +486,19 @@ def numerical_phases(
         if "Laser Phase" in noise_list:
             laser_phase_noise_bool = True
 
+    """ Two-photon pulses absorb from laser 1 and emit into laser 2, two independent lasers (see laser_phase_noise_kick). With laser phase noise, both lasers need their random phases.
+    Note (previous version): Two-photon pulses took the noise of a single laser (random_phases_laser_noise) at the emission time of laser 1. """
+    if laser_phase_noise_bool and "Two_Photon" in interaction_type and random_phases_laser_noise is not None and random_phases_laser_noise_2 is None:
+        raise ValueError(
+            "Interferometer " + interferometer.name + ": Two-photon pulses with laser phase noise need the random phases of both lasers "
+            + "(random_phases_laser_noise and random_phases_laser_noise_2)."
+        )
+
     """ The random phases belong to the lines of the noise models: one phase per line, see set_white_phase_noise and set_white_mirror_jitter.
     The number of lines is read from the modules at every call, since the setters replace the lists. Random phases of a noise source that is not in the noise list are ignored. """
     random_noise_phases = (
         ("Laser Phase", "random_phases_laser_noise", random_phases_laser_noise, laser_phase_noise_bool, len(laser_phase_noise_model.frequencies_and_noise), "set_white_phase_noise"),
+        ("Laser Phase", "random_phases_laser_noise_2", random_phases_laser_noise_2, laser_phase_noise_bool, len(laser_phase_noise_model.frequencies_and_noise), "set_white_phase_noise"),
         ("Mirror Jitter", "random_phases_mirror_jitter", random_phases_mirror_jitter, mirror_jitter_bool, len(gravitational_model.frequencies_and_amplitudes), "set_white_mirror_jitter"),
     )
     for noise_source, argument, random_phases, noise_included, number_of_lines, setter in random_noise_phases:
@@ -577,6 +589,55 @@ def numerical_phases(
 
         """ +1 for light travelling up, -1 for light travelling down. Two-photon pulses and single photon pulses without direction (only allowed without the finite speed of light) count as +1. """
         return -1 if interaction_type[pulse] == "Single_Photon" and laser_direction[pulse] == "down" else 1
+
+    def emission_time_of_laser_2(
+        emission_time: Decimal,  # Emission time of the pulse (laser 1).
+        travel_time_laser_1: Decimal,  # Photon travel time of laser 1 from the emission via the mirror to the interaction. Zero without the finite speed of light.
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Emission time of laser 2 (direct beam from the upper laser) of a two-photon pulse: later than laser 1, s.t. both meet at the atom (as in the temporal kick phase),
+        t_2 = t_1 + 2 (z_atom - z_mirror) / c. It depends on the height of the atom. The GW strain of the laser height is neglected here. """
+        if include_FSL_contribution:
+            return emission_time + travel_time_laser_1 - (upper_laser_height - interaction_height) / c
+
+        else:
+            return emission_time
+
+    def laser_phase_noise_kick(
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        momentum_transfer: Decimal,  # Momentum transfer of the pulse to the arm in units of hbar k_eff.
+        emission_time: Decimal,  # Emission time of the pulse (laser 1 for two-photon pulses).
+        travel_time_laser_1: Decimal,  # Photon travel time from the emission to the interaction (two-photon pulses: laser 1 via the mirror). Zero without the finite speed of light.
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Laser phase noise imprinted on one arm by a pulse. The light carries the laser phase of its emission time.
+        Single photon pulses: s p phi_1(t_emission) with the light direction s, see direction_sign.
+        Two-photon pulses: Absorption from laser 1 (retro-reflected beam) and stimulated emission into laser 2 (direct beam), i.e. p (phi_1(t_1) - phi_2(t_2)) with independent noise of both lasers.
+        Laser 1 is emitted at the emission time of the pulse, laser 2 at emission_time_of_laser_2. This time depends on the height of the atom, hence the noise of laser 2 does not cancel
+        in a two-photon gradiometer.
+        Note (previous version): Two-photon pulses imprinted p phi(t_1) of a single laser at the emission time of laser 1, the later emission of laser 2 was neglected. """
+        noise_laser_1 = phase_noise(
+            phase_noise_model_phases = random_phases_laser_noise,
+            time = emission_time
+        )
+
+        if interaction_type[pulse] == "Two_Photon":
+            emission_time_laser_2 = emission_time_of_laser_2(
+                emission_time = emission_time,
+                travel_time_laser_1 = travel_time_laser_1,
+                interaction_height = interaction_height
+            )
+            noise_laser_2 = phase_noise(
+                phase_noise_model_phases = random_phases_laser_noise_2,
+                time = emission_time_laser_2
+            )
+
+            return momentum_transfer * (noise_laser_1 - noise_laser_2)
+
+        else:
+            return direction_sign(pulse = pulse) * momentum_transfer * noise_laser_1
 
     def laser_reference_height(pulse: int) -> Decimal:
 
@@ -824,14 +885,21 @@ def numerical_phases(
         kick_phase_jitter += (-2 * trans_momentum_lower_path[0] * k_vector_reflected_beam * jitter)
 
     if laser_phase_noise_bool:
-        # Two-photon pulses: The laser phase noise is taken at the emission time of the retro-reflected beam. The direct beam is emitted 2 (z_atom - z_mirror) / c later, this delay is neglected.
-        kick_phase_jitter += direction_sign(pulse = 0) * trans_momentum_upper_path[0] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = first_emission_time
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this pulse).
+        Both arms share the first interaction, so they also share the emission time of laser 2. """
+        kick_phase_jitter += laser_phase_noise_kick(
+            pulse = 0,
+            momentum_transfer = trans_momentum_upper_path[0],
+            emission_time = first_emission_time,
+            travel_time_laser_1 = relative_time_counter,
+            interaction_height = first_interaction_height
         )
-        kick_phase_jitter += - direction_sign(pulse = 0) * trans_momentum_lower_path[0] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = first_emission_time
+        kick_phase_jitter += - laser_phase_noise_kick(
+            pulse = 0,
+            momentum_transfer = trans_momentum_lower_path[0],
+            emission_time = first_emission_time,
+            travel_time_laser_1 = relative_time_counter,
+            interaction_height = first_interaction_height
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1424,9 +1492,13 @@ def numerical_phases(
             kick_phase_jitter += (2 * trans_momentum_upper_path[index + 1] * k_vector_reflected_beam * jitter)
 
         if laser_phase_noise_bool:
-            kick_phase_jitter += direction_sign(pulse = index + 1) * trans_momentum_upper_path[index + 1] * phase_noise(
-                phase_noise_model_phases = random_phases_laser_noise,
-                time = emission_time_upper
+            """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+            kick_phase_jitter += laser_phase_noise_kick(
+                pulse = index + 1,
+                momentum_transfer = trans_momentum_upper_path[index + 1],
+                emission_time = emission_time_upper,
+                travel_time_laser_1 = relative_time_counter_upper_path,
+                interaction_height = next_interaction_height_upper
             )
 
         """
@@ -1625,9 +1697,13 @@ def numerical_phases(
             kick_phase_jitter += (- 2 * trans_momentum_lower_path[index + 1] * k_vector_reflected_beam * jitter)
 
         if laser_phase_noise_bool:
-            kick_phase_jitter += - direction_sign(pulse = index + 1) * trans_momentum_lower_path[index + 1] * phase_noise(
-                phase_noise_model_phases = random_phases_laser_noise,
-                time = emission_time_lower
+            """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+            kick_phase_jitter += - laser_phase_noise_kick(
+                pulse = index + 1,
+                momentum_transfer = trans_momentum_lower_path[index + 1],
+                emission_time = emission_time_lower,
+                travel_time_laser_1 = relative_time_counter_lower_path,
+                interaction_height = next_interaction_height_lower
             )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2300,9 +2376,13 @@ def numerical_phases(
         )
 
     if laser_phase_noise_bool:
-        kick_phase_jitter += direction_sign(pulse = -1) * trans_momentum_upper_path[-1] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = emission_time_upper
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+        kick_phase_jitter += laser_phase_noise_kick(
+            pulse = -1,
+            momentum_transfer = trans_momentum_upper_path[-1],
+            emission_time = emission_time_upper,
+            travel_time_laser_1 = relative_time_counter_upper_path,
+            interaction_height = last_interaction_height_upper
         )
 
     """
@@ -2521,9 +2601,13 @@ def numerical_phases(
         kick_phase_jitter += (- 2 * trans_momentum_lower_path[-1] * k_vector_reflected_beam * jitter)
 
     if laser_phase_noise_bool:
-        kick_phase_jitter += - direction_sign(pulse = -1) * trans_momentum_lower_path[-1] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = emission_time_lower
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+        kick_phase_jitter += - laser_phase_noise_kick(
+            pulse = -1,
+            momentum_transfer = trans_momentum_lower_path[-1],
+            emission_time = emission_time_lower,
+            travel_time_laser_1 = relative_time_counter_lower_path,
+            interaction_height = last_interaction_height_lower
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2994,6 +3078,7 @@ def num_phase_with_origin(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3020,6 +3105,7 @@ def num_phase_with_origin(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3083,6 +3169,7 @@ def numerical_differential_interferometer(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3112,6 +3199,7 @@ def numerical_differential_interferometer(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3139,6 +3227,7 @@ def numerical_differential_interferometer(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3171,6 +3260,7 @@ def numerical_same_interferometer_height_difference(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3198,6 +3288,7 @@ def numerical_same_interferometer_height_difference(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3225,6 +3316,7 @@ def numerical_same_interferometer_height_difference(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,

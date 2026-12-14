@@ -86,6 +86,8 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
+- **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
+  two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
 - **Accuracy:** The phases are evaluated with 45 significant digits, with `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
   first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), but along these trajectories, so it inherits their first order error:
   1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to a few 1e-9 (relative) or better, also for unequal pulse separations.
@@ -96,8 +98,6 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Instantaneous pulses:** Every laser pulse is a momentum kick at the moment the light reaches the atom. Finite pulse durations, Rabi dynamics, populations and contrast are not modeled, PHASE returns phases only.
 - **Momentum kick:** The kick velocity includes the first and second order Doppler shift and the mass defect of the excited state, but no higher order relativistic corrections.
 - **Mirror jitter** only enters two-photon pulses. For single photon pulses, it is ignored.
-- **Laser phase noise of two-photon pulses** is evaluated at one emission time per pulse, the one of the retro-reflected beam. The direct beam is emitted 2 (z_atom - z_mirror) / c later
-  and would pick up its own laser phase noise. This delay is neglected.
 
 Trajectories in three dimensions (with the Coriolis and Eötvös effect and wavefront aberrations) and finite pulse durations are planned, see the [roadmap](https://github.com/MichaelWernerPhysics/PHASE/wiki#roadmap).
 
