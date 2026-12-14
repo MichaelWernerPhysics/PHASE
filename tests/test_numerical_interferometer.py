@@ -22,6 +22,7 @@ from phase.classes import (
     GGN_Noise_Model,
     GravWave,
     Interferometer,
+    LightPulse,
     StanfordMassSimplified,
     TestMass as TungstenTestMass,  # Renamed, so that pytest does not try to collect it as a test class.
 )
@@ -45,6 +46,28 @@ k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))         # Two-photon Raman k_ef
 # ~~~ Interferometer Geometries ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+def light_pulses(
+        number: int,
+        type: str,
+        k_vector: Decimal | list[Decimal],
+        direction: str | None = None
+    ) -> list[LightPulse]:
+
+    """ number light pulses of the same type, k-vector and light direction, without detuning. Each pulse is its own LightPulse object, s.t. a test can change one of them. """
+    pulses = list[LightPulse]()
+    for _ in range(number):
+        pulses.append(
+            LightPulse(
+                type = type,
+                k_vector = k_vector,
+                direction = direction,
+                detuning = 0
+            )
+        )
+
+    return pulses
+
+
 def mzi(
         T: Decimal | float | int = 1,
         n: int = 1,
@@ -58,7 +81,20 @@ def mzi(
 
     """ Mach-Zehnder interferometer with pulse separation T and n photon momenta per beam splitter. If clock = True, the kicked arm is in the excited state.
     Single photon pulses come from the lower laser (light travelling up), s.t. the absorption g -> e kicks the atom up and the stimulated emission e -> g kicks it down.
+    interaction_type "Two_Photon" gives Raman pulses if clock = True and Bragg pulses otherwise.
     The atoms have to stay between the lasers: Tests that launch them far up or down use a larger baseline. """
+    if interaction_type == "Single_Photon":
+        pulse_type = "Single_Photon"
+        direction: str | None = "Up"
+
+    elif clock:
+        pulse_type = "Raman"
+        direction = None
+
+    else:
+        pulse_type = "Bragg"
+        direction = None
+
     return Interferometer(
         name = "MZI",
         time_intervals = [T, T],
@@ -66,13 +102,15 @@ def mzi(
         lower_momentum = [0, 0, n, 0],
         upper_internal_state = ["g", "e", "g", "g"] if clock else ["g"] * 4,
         lower_internal_state = ["g", "g", "e", "g"] if clock else ["g"] * 4,
-        interaction_type = [interaction_type] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_vector,
+        pulses = light_pulses(
+            number = 3,
+            type = pulse_type,
+            k_vector = k_vector,
+            direction = direction
+        ),
         nucleon_number = nucleon_number,
         lower_laser_height = lower_laser_height,
-        baseline = baseline,
-        single_photon_laser_direction = ["Up" if interaction_type == "Single_Photon" else None] * 3
+        baseline = baseline
     )
 
 
@@ -86,10 +124,12 @@ def mirrored_clock_mzi(T: Decimal | float | int = 1) -> Interferometer:
         lower_momentum = [0, 0, -1, 0],
         upper_internal_state = ["g", "e", "g", "g"],
         lower_internal_state = ["g", "g", "e", "g"],
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Down"] * 3
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Down"
+        )
     )
 
 
@@ -107,10 +147,12 @@ def swapped_mzi(T: Decimal | float | int = 1) -> Interferometer:
         lower_momentum = [0, 1, 0, 0],
         upper_internal_state = ["g"] * 4,
         lower_internal_state = ["g"] * 4,
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Up"] * 3
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Up"
+        )
     )
 
 
@@ -387,9 +429,11 @@ def test_detection_time_with_unequal_pulse_separations(detection_time: Decimal) 
         lower_momentum = [0, 0, 1, 0],
         upper_internal_state = ["g"] * 4,
         lower_internal_state = ["g"] * 4,
-        interaction_type = ["Two_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 3,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     settings: dict[str, Any] = dict(interferometer = interferometer)
 
@@ -409,9 +453,11 @@ def test_butterfly_phase_vanishes_in_homogeneous_field(time_discretization: int)
         lower_momentum = [0, 0, 1, 0, 0],
         upper_internal_state = ["g"] * 5,
         lower_internal_state = ["g"] * 5,
-        interaction_type = ["Two_Photon"] * 4,
-        detunings = [0] * 4,
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 4,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     # Launched with 2 g T, the atoms rise to 4.9 m and return to z = 0 at 4T.
     phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, time_discretization = time_discretization)
@@ -431,9 +477,11 @@ def test_butterfly_measures_the_light_travel_time() -> None:
         lower_momentum = [0, 0, 1, 0, 0],
         upper_internal_state = ["g"] * 5,
         lower_internal_state = ["g"] * 5,
-        interaction_type = ["Two_Photon"] * 4,
-        detunings = [0] * 4,
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 4,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, include_FSL_contribution = True)
     expected = -6 * k_raman * DEFAULT_G ** 2 * T ** 3 / c
@@ -1558,9 +1606,9 @@ def fsl_phases(interferometer: Interferometer, **kwargs: Any) -> list:
 
 def test_single_photon_pulses_need_light_direction_with_fsl() -> None:
     interferometer = mzi(clock = True)
-    interferometer.single_photon_laser_direction = None
+    interferometer.pulses[1].direction = None
 
-    with pytest.raises(ValueError, match = "single_photon_laser_direction"):
+    with pytest.raises(ValueError, match = "pulse 1 has none"):
         fsl_phases(interferometer = interferometer)
 
     # Without the FSL, the light direction does not enter.
@@ -1580,10 +1628,12 @@ def test_single_photon_state_change_needs_momentum_transfer() -> None:
         lower_momentum = [0, 0, 1, 0],
         upper_internal_state = ["g", "e", "g", "g"],
         lower_internal_state = ["g", "e", "e", "g"],
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Up"] * 3
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Up"
+        )
     )
 
     with pytest.raises(ValueError, match = "without momentum transfer"):
@@ -1626,11 +1676,37 @@ def test_gradiometer_measures_the_given_gradient() -> None:
     assert relative_deviation(value = differential_phase, reference = - k_clock * gradient * T ** 2 * delta_z) < 1e-2
 
 
-def test_two_photon_pulses_need_two_k_vectors() -> None:
+''' A LightPulse checks its k-vector at the construction (see tests/test_classes.py). numerical_phases checks it again, since it can be changed afterwards. '''
+def test_two_photon_pulses_need_two_k_vectors():
     interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
-    interferometer.k_vector = k_raman  # Changed after the construction, which validates it.
+    interferometer.pulses[1].k_vector = k_raman  # Changed after the construction, which validates it.
 
-    with pytest.raises(ValueError, match = "k_vector = \\[k_1, k_2\\]"):
+    with pytest.raises(ValueError, match = "Pulse 1 is a Bragg pulse and needs the k-vectors of both beams"):
+        total_phase(interferometer = interferometer)
+
+
+''' The momentum lists count photon momenta hbar k_eff, and numerical_phases uses one k-vector for all pulses: All pulses need the same effective k-vector,
+and all two-photon pulses the same beams [k_1, k_2], also if k_1 + k_2 agrees. '''
+def test_all_pulses_need_the_same_effective_k_vector():
+    interferometer = mzi(clock = True)
+    interferometer.pulses[2] = LightPulse(
+        type = "Single_Photon",
+        k_vector = 2 * k_clock,
+        direction = "Up"
+    )
+
+    with pytest.raises(ValueError, match = "All pulses need the same effective k-vector, but pulse 2"):
+        total_phase(interferometer = interferometer)
+
+
+def test_all_two_photon_pulses_need_the_same_beams():
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+    interferometer.pulses[1] = LightPulse(
+        type = "Bragg",
+        k_vector = [k_raman / 4, 3 * k_raman / 4]
+    )
+
+    with pytest.raises(ValueError, match = "All two-photon pulses need the same beams \\[k_1, k_2\\], but pulse 1"):
         total_phase(interferometer = interferometer)
 
 

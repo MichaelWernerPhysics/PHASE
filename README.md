@@ -81,8 +81,8 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Gravity:** g > 0 points downwards. The model `"constant gradient"` uses g(z) = g - Γ z. The defaults are standard gravity, g = 9.80665 m/s², and the free-air gradient, Γ = 3.086e-6 1/s².
   Both can be passed to `numerical_phases` as `g` and `gravity_gradient`.
 - **Interferometer:** For P pulses, the momentum lists (in units of the photon momentum) and internal state lists of both arms have P + 1 entries (before, between and after the pulses),
-  `interaction_type` and `detunings` have P entries and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included.
-  `k_vector` has no default: the k-vector of the photon for single photon pulses (with the finite speed of light, k c has to equal `clock_frequency`), `[k_1, k_2]` for two-photon pulses.
+  `pulses` has one `LightPulse` per pulse (type `"Single_Photon"`, `"Bragg"` or `"Raman"`, k-vector, light direction and detuning) and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included.
+  `k_vector` has no default: the k-vector of the photon for single photon pulses (with the finite speed of light, k c has to equal `clock_frequency`), `[k_1, k_2]` for Bragg and Raman pulses. All pulses need the same k_eff.
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).

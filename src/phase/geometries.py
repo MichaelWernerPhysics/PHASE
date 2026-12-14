@@ -2,14 +2,14 @@ from decimal import Decimal
 
 import scipy.constants as scp
 
-from phase.classes import Interferometer
+from phase.classes import Interferometer, LightPulse
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ~~~ Interferometer Geometries ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-""" Ready-made interferometer geometries. Each Interferometer is a list of laser pulses: For P pulses, the momentum and internal state lists of both arms have P + 1 entries
-(before, between and after the pulses), interaction_type, detunings and single_photon_laser_direction have P entries and time_intervals has P - 1 entries. """
+""" Ready-made interferometer geometries. Each Interferometer is a list of laser pulses: For P pulses (P LightPulses in pulses), the momentum and internal state lists of both arms
+have P + 1 entries (before, between and after the pulses) and time_intervals has P - 1 entries. """
 
 c = Decimal(scp.speed_of_light)
 
@@ -33,7 +33,8 @@ def mach_zehnder(
         T: Time between two consecutive pulses in s.
         k_vector: k-vector in 1/m. Two-photon pulses: the k-vectors of both beams, [k_1, k_2] with k_eff = k_1 + k_2. Single photon pulses: the k-vector of the photon.
         n: Number of photon momenta transferred by each pulse (LMT, imprinted in a single instant).
-        interaction_type: "Two_Photon" (e.g. Raman or Bragg) or "Single_Photon" (e.g. a clock transition).
+        interaction_type: "Two_Photon" or "Single_Photon" (e.g. a clock transition). Two-photon pulses are Raman pulses if clock = True (the internal state changes)
+            and Bragg pulses otherwise.
         clock: If True, the kicked arm is in the excited state "e" between the pulses (single photon clock interferometer). Requires include_internal_state_changes in numerical_phases.
         direction: Propagation direction of the light for single photon pulses, "Up" (emitted by the lower laser) or "Down" (emitted by the upper laser).
             The absorption g -> e kicks the atom along the light, s.t. the momentum transfer points in this direction.
@@ -48,8 +49,35 @@ def mach_zehnder(
         raise ValueError(f"The light direction has to be 'Up' or 'Down' (given: {direction!r}).")
 
     sign = 1 if direction == "Up" else -1
-    single_photon = interaction_type == "Single_Photon"
     optional: dict = {} if clock_frequency is None else dict(clock_frequency = clock_frequency)
+
+    """ Type and light direction of the three pulses. Only single photon pulses have a light direction, two-photon pulses have the fixed light geometry of laser 1 and laser 2. """
+    if interaction_type == "Single_Photon":
+        pulse_type = "Single_Photon"
+        pulse_direction: str | None = direction
+
+    elif interaction_type == "Two_Photon":
+        if clock:
+            pulse_type = "Raman"
+
+        else:
+            pulse_type = "Bragg"
+
+        pulse_direction = None
+
+    else:
+        raise ValueError("The interaction type has to be \"Two_Photon\" or \"Single_Photon\" (given: " + str(interaction_type) + ").")
+
+    pulses = list[LightPulse]()
+    for _ in range(3):
+        pulses.append(
+            LightPulse(
+                type = pulse_type,
+                k_vector = k_vector,
+                direction = pulse_direction,
+                detuning = 0
+            )
+        )
 
     return Interferometer(
         name = "MZI",
@@ -58,13 +86,10 @@ def mach_zehnder(
         lower_momentum = [0, 0, sign * n, 0],
         upper_internal_state = ["g", "e", "g", "g"] if clock else ["g"] * 4,
         lower_internal_state = ["g", "g", "e", "g"] if clock else ["g"] * 4,
-        interaction_type = [interaction_type] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_vector,
+        pulses = pulses,
         nucleon_number = nucleon_number,
         lower_laser_height = lower_laser_height,
         baseline = baseline,
-        single_photon_laser_direction = [direction if single_photon else None] * 3,
         **optional
     )
 
@@ -113,6 +138,18 @@ def create_MZI(
     internal_state_upper_path = ["g"] + ["e", "g"] * diamonds + ["g"]
     internal_state_lower_path = ["g"] + ["g", "e"] * diamonds + ["g"]
 
+    # Light pulses: single photon pulses, all from the same laser. The absorption g -> e kicks the atom along the light and the stimulated emission e -> g against it.
+    pulses = list[LightPulse]()
+    for _ in range(number_of_intervals + 1):
+        pulses.append(
+            LightPulse(
+                type = "Single_Photon",
+                k_vector = k_eff,
+                direction = direction,
+                detuning = 0
+            )
+        )
+
     return Interferometer(
         name = "MZI",
         time_intervals = time_intervals,
@@ -120,14 +157,10 @@ def create_MZI(
         lower_momentum = momentum_quanta_lower_path,
         upper_internal_state = internal_state_upper_path,
         lower_internal_state = internal_state_lower_path,
-        interaction_type = ["Single_Photon"] * (number_of_intervals + 1),
-        detunings = [0] * (number_of_intervals + 1),
-        k_vector = k_eff,
+        pulses = pulses,
         clock_frequency = Decimal(k_eff) * c,
         lower_laser_height = lower_laser_height,
-        baseline = baseline,
-        # Light direction of each pulse: The absorption g -> e kicks the atom along the light and the stimulated emission e -> g against it.
-        single_photon_laser_direction = [direction] * (number_of_intervals + 1)
+        baseline = baseline
     )
 
 

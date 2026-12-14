@@ -1,7 +1,7 @@
 """ PHASE: Numerical phase shifts of light-pulse atom interferometers.
 
 The main entry point is numerical_phases, which propagates both arms of an interferometer through the gravitational field and returns the propagation,
-separation and laser (kick) phase. The interferometer geometry is described by the Interferometer class, see geometries for ready-made examples. """
+separation and laser (kick) phase. The interferometer geometry is described by the Interferometer class with one LightPulse per laser pulse, see geometries for ready-made examples. """
 
 # Single source of the version: pyproject.toml reads it from here, CITATION.cff has to match (see tests/test_package.py).
 __version__ = "0.1.0"
@@ -10,6 +10,7 @@ from phase.classes import (
     GGN_Noise_Model as GGN_Noise_Model,
     GravWave as GravWave,
     Interferometer as Interferometer,
+    LightPulse as LightPulse,
     StanfordMass as StanfordMass,
     StanfordMassSimplified as StanfordMassSimplified,
     TestMass as TestMass,

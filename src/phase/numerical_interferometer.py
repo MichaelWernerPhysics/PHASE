@@ -292,22 +292,26 @@ def validate_single_photon_pulses_with_fsl(
     Without internal state change, all N photon momenta are treated like this.
 
     The following conditions are checked for every "Single_Photon" pulse:
-    1. The light direction of the pulse is known (single_photon_laser_direction of the interferometer).
+    1. The light direction of the pulse is known (direction of its LightPulse).
     2. An arm that changes its internal state receives momentum.
     3. If any single photon pulse changes an internal state, include_internal_state_changes = True and the photon energy matches the internal energy, k_effective c = clock_frequency. """
 
-    single_photon_pulses = [pulse for pulse, interaction in enumerate(interferometer.interaction_type) if interaction == "Single_Photon"]
-    if not single_photon_pulses:
+    single_photon_pulses = list[int]()
+    for index in range(len(interferometer.pulses)):
+        if interferometer.pulses[index].type == "Single_Photon":
+            single_photon_pulses.append(index)
+
+    if len(single_photon_pulses) == 0:
         return
 
     name = interferometer.name
-    directions = interferometer.single_photon_laser_direction
 
-    if directions is None:
-        raise ValueError(
-            f"Interferometer {name}: Single photon pulses with the finite speed of light need the light direction of each pulse. "
-            f"Set single_photon_laser_direction, e.g. [\"Up\"] * {len(interferometer.interaction_type)} if all pulses come from the lower laser."
-        )
+    for index in range(len(single_photon_pulses)):
+        if interferometer.pulses[single_photon_pulses[index]].direction is None:
+            raise ValueError(
+                "Interferometer " + name + ": Single photon pulses with the finite speed of light need the light direction of each pulse, but pulse "
+                + str(single_photon_pulses[index]) + " has none. Set the direction of its LightPulse: \"Up\" if the light comes from the lower laser, \"Down\" if it comes from the upper laser."
+            )
 
     any_state_change = False
     for pulse in single_photon_pulses:
@@ -424,36 +428,72 @@ def numerical_phases(
     along each step (see action_per_mass), but along these trajectories, so it inherits their first order error. The error is small: 1000 steps resolve the gravity gradient term
     to ~2e-9 and the signal of a test mass to ~1e-9 (relative). """
 
-    """ Extract the effective k-vector for the two cases of a single photon, or a two-photon process."""
-    k_vectors = interferometer.k_vector
-    if isinstance(k_vectors, list):
-        k_vector_1 = Decimal(k_vectors[0])
-        k_vector_2 = Decimal(k_vectors[1])
-        k_effective = k_vector_1 + k_vector_2
-    else:
-        k_effective = Decimal(k_vectors)
+    """ Effective k-vector of the pulses: k for single photon pulses, k_eff = k_1 + k_2 for two-photon pulses (counter-propagating beams, k_1 retro-reflected, k_2 direct).
+    The momentum lists count photon momenta hbar k_eff, and the code below uses one k-vector for all pulses. Hence all pulses need the same effective k-vector,
+    and all two-photon pulses the same beams [k_1, k_2]. Different k-vectors per pulse (e.g. a Bloch lattice at another wavelength) are not supported yet.
+    Note (previous version): The Interferometer had one k_vector for all pulses. """
+    k_effective = interferometer.pulses[0].effective_k_vector()
+    two_photon_beams_found = False
+    for index in range(len(interferometer.pulses)):
+        light_pulse = interferometer.pulses[index]
+        if light_pulse.effective_k_vector() != k_effective:
+            raise ValueError(
+                "All pulses need the same effective k-vector, but pulse " + str(index) + " has " + str(light_pulse.effective_k_vector()) + " 1/m and pulse 0 has "
+                + str(k_effective) + " 1/m. Different k-vectors per pulse are not supported yet."
+            )
 
-    if "Two_Photon" in interferometer.interaction_type and not isinstance(k_vectors, list):
-        raise ValueError("Two-photon pulses need the k-vectors of both beams in the Interferometer, k_vector = [k_1, k_2] with k_eff = k_1 + k_2.")
+        if isinstance(light_pulse.k_vector, list):
+            if not two_photon_beams_found:
+                k_vector_1 = Decimal(light_pulse.k_vector[0])
+                k_vector_2 = Decimal(light_pulse.k_vector[1])
+                two_photon_beams_found = True
+
+            elif Decimal(light_pulse.k_vector[0]) != k_vector_1 or Decimal(light_pulse.k_vector[1]) != k_vector_2:
+                raise ValueError(
+                    "All two-photon pulses need the same beams [k_1, k_2], but pulse " + str(index) + " has [" + str(light_pulse.k_vector[0]) + ", " + str(light_pulse.k_vector[1])
+                    + "] 1/m and the first two-photon pulse [" + str(k_vector_1) + ", " + str(k_vector_2) + "] 1/m. Different k-vectors per pulse are not supported yet."
+                )
+
+        elif light_pulse.number_of_photons() == 2:
+            """ LightPulse checks this at the construction. Here we catch a k_vector that was changed afterwards. """
+            raise ValueError(
+                "Pulse " + str(index) + " is a " + light_pulse.type + " pulse and needs the k-vectors of both beams, k_vector = [k_1, k_2] with k_eff = k_1 + k_2 (given: "
+                + str(light_pulse.k_vector) + ")."
+            )
 
     """ Extracting local variables out of the interferometer object. """
     momentum_quanta_upper_path = interferometer.upper_momentum
     momentum_quanta_lower_path = interferometer.lower_momentum
     internal_state_upper_path = interferometer.upper_internal_state
     internal_state_lower_path = interferometer.lower_internal_state
-    pulse_detunings = interferometer.detunings
-    interaction_type = interferometer.interaction_type
     nucleon_number = interferometer.nucleon_number
     noise_list = interferometer.noise
     clock_freq = interferometer.clock_frequency
     upper_relaunches = interferometer.upper_relaunches
     lower_relaunches = interferometer.lower_relaunches
 
-    """ Propagation direction of the light ("up" or "down") for each single photon pulse, None for two-photon pulses. """
-    if interferometer.single_photon_laser_direction is None:
-        laser_direction: list[str | None] = [None] * len(interaction_type)
-    else:
-        laser_direction = [direction.lower() if isinstance(direction, str) else None for direction in interferometer.single_photon_laser_direction]
+    """ Local copies of the properties of the light pulses, one entry per pulse:
+    the detuning, the light geometry of the pulse ("Single_Photon", or "Two_Photon" for Bragg and Raman pulses: laser 1 retro-reflected by the mirror, laser 2 the direct beam)
+    and the propagation direction of the light ("up" or "down") of single photon pulses (None for two-photon pulses and for single photon pulses without direction).
+    Note (previous version): The Interferometer held these lists itself (detunings, interaction_type, single_photon_laser_direction). """
+    pulse_detunings = list[int | float | Decimal]()
+    interaction_type = list[str]()
+    laser_direction = list[str | None]()
+    for index in range(len(interferometer.pulses)):
+        light_pulse = interferometer.pulses[index]
+        pulse_detunings.append(light_pulse.detuning)
+
+        if light_pulse.number_of_photons() == 2:
+            interaction_type.append("Two_Photon")
+
+        else:
+            interaction_type.append("Single_Photon")
+
+        if light_pulse.direction is None:
+            laser_direction.append(None)
+
+        else:
+            laser_direction.append(light_pulse.direction.lower())
 
     if include_FSL_contribution:
         validate_single_photon_pulses_with_fsl(
@@ -977,7 +1017,7 @@ def numerical_phases(
                 abs_time_lower += delta_time
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         else:
             """ No interaction happends with the upper path. There is no interaction process happening here. """
@@ -1620,7 +1660,7 @@ def numerical_phases(
                     abs_time_upper += time_delta
 
                 else:
-                    raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                    raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
             """ Now we know that the travel time of the photon(s) in the next beam splitter/mirror took relative_time_counter_upper_path seconds.
             From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -1822,7 +1862,7 @@ def numerical_phases(
                     abs_time_lower += time_delta
 
                 else:
-                    raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                    raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
             """ Now we know that the travel time of the photon(s) in the second beam splitter/mirror took relative_time_counter_lower_path seconds.
             From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -2536,7 +2576,7 @@ def numerical_phases(
 
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         """ Now we know that the travel time of the photon(s) in the next beam splitter/mirror took relative_time_counter_upper_path seconds.
         From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -2758,7 +2798,7 @@ def numerical_phases(
 
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         """ Now we know that the travel time of the photon(s) in the second beam splitter/mirror took relative_time_counter_lower_path seconds.
         From this we can calculate the atom's position and velocity at the time of the second interaction: """

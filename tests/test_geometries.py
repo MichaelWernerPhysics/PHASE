@@ -24,12 +24,16 @@ def test_multi_diamond_geometry(diamonds):
     assert len(interferometer.time_intervals) == 2 * diamonds
     assert len(interferometer.upper_momentum) == len(interferometer.lower_momentum) == 2 * diamonds + 2
     assert len(interferometer.upper_internal_state) == len(interferometer.lower_internal_state) == 2 * diamonds + 2
-    assert len(interferometer.interaction_type) == len(interferometer.detunings) == 2 * diamonds + 1
+    assert len(interferometer.pulses) == 2 * diamonds + 1
     assert interferometer.upper_momentum[:3] == [0, 3, 0]
     assert interferometer.lower_momentum[:3] == [0, 0, 3]
     assert interferometer.upper_momentum[-1] == interferometer.lower_momentum[-1] == 0
     # The single photon pulses set both the k-vector and the clock frequency k c.
-    assert interferometer.k_vector == k_eff_Rb
+    for index in range(len(interferometer.pulses)):
+        assert interferometer.pulses[index].type == "Single_Photon"
+        assert interferometer.pulses[index].k_vector == k_eff_Rb
+        assert interferometer.pulses[index].detuning == 0
+
     assert interferometer.clock_frequency == k_eff_Rb * c
 
 
@@ -47,7 +51,10 @@ def test_mach_zehnder_kicks_along_the_light(direction: str, sign: int) -> None:
 
     assert interferometer.upper_momentum == [0, 2 * sign, 0, 0]
     assert interferometer.lower_momentum == [0, 0, 2 * sign, 0]
-    assert interferometer.single_photon_laser_direction == [direction] * 3
+    assert len(interferometer.pulses) == 3
+    for index in range(len(interferometer.pulses)):
+        assert interferometer.pulses[index].type == "Single_Photon"
+        assert interferometer.pulses[index].direction == direction
 
 
 @pytest.mark.parametrize("direction, sign", [("Up", 1), ("Down", -1)])
@@ -56,7 +63,9 @@ def test_create_MZI_kicks_along_the_light(direction: str, sign: int) -> None:
 
     assert interferometer.upper_momentum == [0, 3 * sign, 0, 3 * sign, 0, 0]
     assert interferometer.lower_momentum == [0, 0, 3 * sign, 0, 3 * sign, 0]
-    assert interferometer.single_photon_laser_direction == [direction] * 5
+    assert len(interferometer.pulses) == 5
+    for index in range(len(interferometer.pulses)):
+        assert interferometer.pulses[index].direction == direction
 
 
 def test_create_MZI_rejects_unknown_direction() -> None:
@@ -64,12 +73,35 @@ def test_create_MZI_rejects_unknown_direction() -> None:
         create_MZI(time = 1, diamonds = 1, N_LMT = 1, k_eff = k_eff_Rb, direction = "Sideways")
 
 
+''' Two-photon pulses of mach_zehnder are Bragg pulses: The internal state of both arms stays "g". They have no light direction (fixed geometry of laser 1 and laser 2). '''
 def test_two_photon_mach_zehnder_has_no_light_direction() -> None:
     interferometer = mach_zehnder(T = 1, k_vector = [k_eff_Rb / 2, k_eff_Rb / 2])
 
-    assert interferometer.interaction_type == ["Two_Photon"] * 3
-    assert interferometer.single_photon_laser_direction == [None] * 3
+    assert len(interferometer.pulses) == 3
+    for index in range(len(interferometer.pulses)):
+        assert interferometer.pulses[index].type == "Bragg"
+        assert interferometer.pulses[index].direction is None
+        assert interferometer.pulses[index].k_vector == [k_eff_Rb / 2, k_eff_Rb / 2]
+
     assert interferometer.upper_internal_state == interferometer.lower_internal_state == ["g"] * 4
+
+
+''' With clock = True, the kicked arm is in the excited state, i.e. the two-photon pulses change the internal state: They are Raman pulses. '''
+def test_two_photon_clock_mach_zehnder_has_raman_pulses():
+    interferometer = mach_zehnder(T = 1, k_vector = [k_eff_Rb / 2, k_eff_Rb / 2], clock = True)
+
+    for index in range(len(interferometer.pulses)):
+        assert interferometer.pulses[index].type == "Raman"
+        assert interferometer.pulses[index].direction is None
+
+    assert interferometer.upper_internal_state == ["g", "e", "g", "g"]
+
+
+''' mach_zehnder knows the interaction types "Two_Photon" and "Single_Photon". The types "Bragg" and "Raman" of a LightPulse follow from clock. '''
+@pytest.mark.parametrize("interaction_type", ["Bragg", "Raman", "single_photon"])
+def test_mach_zehnder_rejects_unknown_interaction_type(interaction_type):
+    with pytest.raises(ValueError, match = "\"Two_Photon\" or \"Single_Photon\""):
+        mach_zehnder(T = 1, k_vector = [k_eff_Rb / 2, k_eff_Rb / 2], interaction_type = interaction_type)
 
 
 def test_mach_zehnder_rejects_unknown_direction() -> None:

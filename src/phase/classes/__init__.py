@@ -3,6 +3,7 @@ from .classes import (
     GravWave as GravWave,
     GW_strain as GW_strain,
     Interferometer as Interferometer,
+    LightPulse as LightPulse,
     StanfordMass as StanfordMass,
     StanfordMassSimplified as StanfordMassSimplified,
     TestMass as TestMass,

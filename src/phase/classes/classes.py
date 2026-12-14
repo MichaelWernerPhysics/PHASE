@@ -1,7 +1,6 @@
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
 
 import numpy as np
 from astropy import coordinates
@@ -13,6 +12,77 @@ from phase.decimal_additional_functions import pi, sin
 # ~~~~~~~~~~~~~~~
 # ~~~ Classes ~~~
 # ~~~~~~~~~~~~~~~
+
+
+# Light pulse class definition: one object per laser pulse of an interferometer.
+class LightPulse:
+    def __init__(
+            self,
+            # Type of the interaction of the atoms with the light:
+            # "Single_Photon": one photon per momentum transfer, e.g. a clock transition. The light comes from one of the two lasers.
+            # "Bragg": two photons per momentum transfer, absorption from one beam and stimulated emission into the counter-propagating one. The internal state stays.
+            # "Raman": two photons as for "Bragg", but the internal state changes.
+            # Bragg and Raman pulses share the light geometry of two-photon pulses: laser 1 comes from the upper laser and is retro-reflected by the mirror, laser 2 is the direct beam (see numerical_phases).
+            type: str,
+            # k-vector in 1/m, no default. Single photon pulses: the k-vector of the photon. Two-photon pulses: the k-vectors of both beams, [k_1, k_2] with k_eff = k_1 + k_2,
+            # e.g. [k / 2, k / 2] with k = 4 pi / 780 nm for the Raman transition of Rubidium. For single photon pulses with the finite speed of light, k c has to equal the clock_frequency of the Interferometer.
+            k_vector: int | float | Decimal | list,
+            # Propagation direction of the light of a single photon pulse: "Up" (emitted by the lower laser) or "Down" (emitted by the upper laser). Upper or lower case does not matter.
+            # This is the direction of the light, not of the atomic kick: Absorption kicks the atom along the light, stimulated emission against it.
+            # Only needed with the finite speed of light. Two-photon pulses have no direction (None): their light geometry is fixed, see type.
+            direction: str | None = None,
+            # Dimensionless detuning parameter of the pulse: the momentum transfer of the pulse is multiplied by (1 + detuning).
+            detuning: int | float | Decimal = 0
+        ) -> None:
+
+        self.type = type
+        self.k_vector = k_vector
+        self.direction = direction
+        self.detuning = detuning
+
+        # Validate input data
+        if type not in ("Single_Photon", "Bragg", "Raman"):
+            raise ValueError("A LightPulse has the type \"Single_Photon\", \"Bragg\" or \"Raman\" (given: " + str(type) + ").")
+
+        if self.number_of_photons() == 2:
+            if not isinstance(k_vector, list) or len(k_vector) != 2:
+                raise ValueError(
+                    "A " + type + " pulse needs the k-vectors of both beams, k_vector = [k_1, k_2] with k_eff = k_1 + k_2 (given: " + str(k_vector) + ")."
+                )
+
+            if direction is not None:
+                raise ValueError(
+                    "A " + type + " pulse has the fixed light geometry of two-photon pulses, its direction has to be None (given: " + str(direction) + ")."
+                )
+
+        else:
+            if isinstance(k_vector, list):
+                raise ValueError(
+                    "A single photon pulse needs the k-vector of one photon, not a list (given: " + str(k_vector) + "). Two-photon pulses have the types \"Bragg\" and \"Raman\"."
+                )
+
+            if direction is not None and direction.lower() not in ("up", "down"):
+                raise ValueError(
+                    "The light direction of a single photon pulse is \"Up\" or \"Down\" (given: " + str(direction) + ")."
+                )
+
+    def number_of_photons(self) -> int:
+
+        """ Number of photons per momentum transfer: 1 for single photon pulses, 2 for Bragg and Raman pulses. """
+        if self.type == "Single_Photon":
+            return 1
+
+        else:
+            return 2
+
+    def effective_k_vector(self) -> Decimal:
+
+        """ Effective k-vector in 1/m: the momentum transfer of the pulse is a multiple of hbar k_eff. Single photon pulses: k_eff = k. Two-photon pulses: k_eff = k_1 + k_2. """
+        if isinstance(self.k_vector, list):
+            return Decimal(self.k_vector[0]) + Decimal(self.k_vector[1])
+
+        else:
+            return Decimal(self.k_vector)
 
 
 # Interferometer class definition
@@ -31,13 +101,9 @@ class Interferometer:
             upper_internal_state: list[str],
             # List of internal states within the lower path (for each segment + initial + final)
             lower_internal_state: list[str],
-            # List of interaction types with each laser pulse. Either "Single_Photon" or "Two_Photon".
-            interaction_type: list[str],
-            # Dimensionless detunings: pulse i scales the momentum transfer in both arms by (1 + detunings[i]).
-            detunings: Sequence[int | float | Decimal],
-            # k-vector in 1/m, no default. Single photon pulses: the k-vector of the photon. Two-photon pulses: the k-vectors of both beams, [k_1, k_2] with k_eff = k_1 + k_2,
-            # e.g. [k / 2, k / 2] with k = 4 pi / 780 nm for the Raman transition of Rubidium. For single photon pulses with the finite speed of light, k c has to equal clock_frequency.
-            k_vector: int | float | Decimal | list,
+            # List of the laser pulses, one LightPulse per pulse: type of the interaction, k-vector, light direction and detuning.
+            # Note (previous version): The Interferometer took these as separate lists interaction_type, detunings and single_photon_laser_direction, and one k_vector for all pulses.
+            pulses: list[LightPulse],
             # Default value is for Rubidium-87, which is commonly used in atom interferometry.
             nucleon_number: int = 87,
             # List of strings or None to indicate which noise sources to include. Noise list convention includes "Mirror Jitter" and "Laser Phase" (fluctuations of the gravitational field are included via GGN_noise of numerical_phases). So an example noise list would be ["Mirror Jitter"] if we want to include the mirror jitter, but not laser phase noise.
@@ -50,11 +116,7 @@ class Interferometer:
             baseline: int | float | Decimal = 12,
             # List of upper and lower relaunches in m/s
             upper_relaunches: list[int | float | Decimal] | None = None,
-            lower_relaunches: list[int | float | Decimal] | None = None,
-            # Propagation direction of the light for each laser pulse: "Up" (emitted by the lower laser) or "Down" (emitted by the upper laser) for "Single_Photon" pulses, None for "Two_Photon" pulses.
-            # This is the direction of the light, not of the atomic kick: Absorption kicks the atom along the light, stimulated emission against it.
-            # Only needed with the finite speed of light. If None, every "Single_Photon" pulse is left without a direction.
-            single_photon_laser_direction: Sequence[str | None] | None = None
+            lower_relaunches: list[int | float | Decimal] | None = None
         ) -> None:
 
         self.name = name
@@ -63,31 +125,30 @@ class Interferometer:
         self.lower_momentum = lower_momentum
         self.upper_internal_state = upper_internal_state
         self.lower_internal_state = lower_internal_state
-        self.interaction_type = interaction_type
-        self.detunings = detunings
+        self.pulses = pulses
         self.nucleon_number = nucleon_number
         self.noise = noise
         self.clock_frequency = clock_frequency
-        self.k_vector = k_vector
         self.lower_laser_height = lower_laser_height
         self.baseline = baseline
         self.upper_relaunches = upper_relaunches
         self.lower_relaunches = lower_relaunches
-        self.single_photon_laser_direction = single_photon_laser_direction
 
-        # Validate input data: For P laser pulses, the momentum and internal state lists have P + 1 entries (before, between and after the pulses),
-        # interaction type and detuning have P entries (one per pulse) and time_intervals has P - 1 entries (one per interval between two consecutive pulses).
-        # The propagation after the last pulse is given by the detection_time of numerical_phases.
-        number_of_pulses = len(interaction_type)
-        path_lists: dict[str, Sequence[Any]] = {"upper_momentum": upper_momentum, "lower_momentum": lower_momentum, "upper_internal_state": upper_internal_state, "lower_internal_state": lower_internal_state}
+        # Validate input data: For P laser pulses (P entries of pulses), the momentum and internal state lists have P + 1 entries (before, between and after the pulses)
+        # and time_intervals has P - 1 entries (one per interval between two consecutive pulses). The propagation after the last pulse is given by the detection_time of numerical_phases.
+        number_of_pulses = len(pulses)
+        path_names = ["upper_momentum", "lower_momentum", "upper_internal_state", "lower_internal_state"]
+        path_lengths = [len(upper_momentum), len(lower_momentum), len(upper_internal_state), len(lower_internal_state)]
 
-        wrong_lengths = [f"{key} has {len(value)}" for key, value in path_lists.items() if len(value) != number_of_pulses + 1]
-        if len(detunings) != number_of_pulses:
-            wrong_lengths.append(f"detunings has {len(detunings)}")
-        if wrong_lengths:
+        wrong_lengths = list[str]()
+        for index in range(len(path_names)):
+            if path_lengths[index] != number_of_pulses + 1:
+                wrong_lengths.append(path_names[index] + " has " + str(path_lengths[index]))
+
+        if len(wrong_lengths) > 0:
             raise ValueError(
-                f"Interferometer {name}: With {number_of_pulses} pulses (length of interaction_type), the momentum and internal state lists need {number_of_pulses + 1} entries "
-                f"and detunings {number_of_pulses}, but " + ", ".join(wrong_lengths) + "."
+                "Interferometer " + name + ": With " + str(number_of_pulses) + " pulses (length of pulses), the momentum and internal state lists need "
+                + str(number_of_pulses + 1) + " entries, but " + ", ".join(wrong_lengths) + "."
             )
 
         if len(time_intervals) != number_of_pulses - 1:
@@ -96,66 +157,107 @@ class Interferometer:
                 f"but has {len(time_intervals)}. The propagation after the last pulse is given by the detection_time of numerical_phases."
             )
 
-        if isinstance(k_vector, list) and len(k_vector) != 2:
-            raise ValueError(f"Interferometer {name}: A list of k-vectors needs the two beams of a two-photon pulse, k_vector = [k_1, k_2] (given: {len(k_vector)} entries).")
-        if "Two_Photon" in interaction_type and not isinstance(k_vector, list):
-            raise ValueError(f"Interferometer {name}: Two-photon pulses need the k-vectors of both beams, k_vector = [k_1, k_2] with k_eff = k_1 + k_2 (given: {k_vector}).")
-
         if Decimal(baseline) <= 0:
             raise ValueError(f"Interferometer {name}: The baseline is the distance between the lower and the upper laser and has to be positive (given: {baseline}).")
 
-        if single_photon_laser_direction is not None:
-            self._validate_single_photon_laser_direction()
+        """ The k-vectors and light directions of the pulses are checked by LightPulse itself. Here we check the pulses against the arms. """
+        for pulse in range(number_of_pulses):
+            self._validate_pulse(pulse = pulse)
 
     @property
     def upper_laser_height(self) -> Decimal:
         """ Height in m of the upper laser: one baseline above the lower laser (or retro-reflection mirror). """
         return Decimal(self.lower_laser_height) + Decimal(self.baseline)
 
-    def _validate_single_photon_laser_direction(self) -> None:
+    def _validate_pulse(
+            self,
+            # Index of the pulse in pulses.
+            pulse: int
+        ) -> None:
 
-        """ Checks the light direction of each pulse against the momentum transfer and the internal state change.
-        Light travelling in the direction s (+1 = up, -1 = down) kicks the atom by +s ħk when it absorbs a photon (g -> e) and by -s ħk under stimulated emission (e -> g).
-        Pulses in which an arm changes its internal state and receives momentum therefore fix the direction s = sign(Δp) for g -> e and s = -sign(Δp) for e -> g.
-        Arms without internal state change carry no information about the direction and are not checked. """
+        """ Checks the type and the light direction of a pulse against the momentum transfers and the internal state changes of both arms.
+        Bragg pulses keep the internal state of both arms. Raman pulses change the internal state of at least one arm, otherwise they would be Bragg pulses.
+        Single photon pulses with a light direction: see _validate_light_direction. """
 
-        directions = self.single_photon_laser_direction
-        assert directions is not None
+        light_pulse = self.pulses[pulse]
+        upper_state_change = self.upper_internal_state[pulse] != self.upper_internal_state[pulse + 1]
+        lower_state_change = self.lower_internal_state[pulse] != self.lower_internal_state[pulse + 1]
 
-        if len(directions) != len(self.interaction_type):
+        if light_pulse.type == "Bragg" and (upper_state_change or lower_state_change):
             raise ValueError(
-                f"Interferometer {self.name}: single_photon_laser_direction needs one entry per laser pulse ({len(self.interaction_type)}), but has {len(directions)}."
+                "Interferometer " + self.name + ": Pulse " + str(pulse) + " is a Bragg pulse, but changes the internal state. "
+                + "Two-photon pulses that change the internal state have the type \"Raman\"."
             )
 
-        for pulse, (interaction, direction) in enumerate(zip(self.interaction_type, directions, strict = True)):
-            if interaction != "Single_Photon":
-                if direction is not None:
-                    raise ValueError(
-                        f"Interferometer {self.name}: Pulse {pulse} is a {interaction} pulse, its single_photon_laser_direction has to be None (given: {direction!r})."
-                    )
-                continue
+        if light_pulse.type == "Raman" and not upper_state_change and not lower_state_change:
+            raise ValueError(
+                "Interferometer " + self.name + ": Pulse " + str(pulse) + " is a Raman pulse, but changes the internal state of neither arm. "
+                + "Two-photon pulses that keep the internal state have the type \"Bragg\"."
+            )
 
-            if not isinstance(direction, str) or direction.lower() not in ("up", "down"):
-                raise ValueError(
-                    f"Interferometer {self.name}: Single photon pulse {pulse} needs the light direction \"Up\" or \"Down\" (given: {direction!r})."
-                )
+        if light_pulse.type == "Single_Photon" and light_pulse.direction is not None:
+            self._validate_light_direction(
+                pulse = pulse,
+                arm = "upper",
+                momentum = self.upper_momentum,
+                internal_state = self.upper_internal_state
+            )
 
-            for arm, momentum, states in (("upper", self.upper_momentum, self.upper_internal_state), ("lower", self.lower_momentum, self.lower_internal_state)):
-                momentum_transfer = momentum[pulse + 1] - momentum[pulse]
-                transition = (states[pulse], states[pulse + 1])
+            self._validate_light_direction(
+                pulse = pulse,
+                arm = "lower",
+                momentum = self.lower_momentum,
+                internal_state = self.lower_internal_state
+            )
 
-                if momentum_transfer == 0 or transition not in (("g", "e"), ("e", "g")):
-                    continue
+    def _validate_light_direction(
+            self,
+            # Index of the single photon pulse in pulses.
+            pulse: int,
+            # "upper" or "lower"
+            arm: str,
+            # Momentum and internal state list of the arm.
+            momentum: list[int],
+            internal_state: list[str]
+        ) -> None:
 
-                absorption = transition == ("g", "e")
-                required_direction = "up" if (momentum_transfer > 0) == absorption else "down"
+        """ Checks the light direction of a single photon pulse against the momentum transfer and the internal state change of one arm.
+        Light travelling in the direction s (+1 = up, -1 = down) kicks the atom by +s hbar k when it absorbs a photon (g -> e) and by -s hbar k under stimulated emission (e -> g).
+        A pulse in which the arm changes its internal state and receives momentum therefore fixes the direction s = sign(Delta p) for g -> e and s = -sign(Delta p) for e -> g.
+        An arm without internal state change carries no information about the direction and is not checked. """
 
-                if direction.lower() != required_direction:
-                    raise ValueError(
-                        f"Interferometer {self.name}: In pulse {pulse}, the {arm} arm changes from {transition[0]} to {transition[1]} with a momentum transfer of {momentum_transfer} ħk. "
-                        f"{'Absorption' if absorption else 'Stimulated emission'} kicks the atom {'along' if absorption else 'against'} the light, i.e. the light has to travel {required_direction}, "
-                        f"but single_photon_laser_direction[{pulse}] = {direction!r}."
-                    )
+        direction = self.pulses[pulse].direction
+        momentum_transfer = momentum[pulse + 1] - momentum[pulse]
+        if direction is None or momentum_transfer == 0:
+            return
+
+        if internal_state[pulse] == "g" and internal_state[pulse + 1] == "e":
+            process = "Absorption"
+            kick = "along"
+            if momentum_transfer > 0:
+                required_direction = "up"
+
+            else:
+                required_direction = "down"
+
+        elif internal_state[pulse] == "e" and internal_state[pulse + 1] == "g":
+            process = "Stimulated emission"
+            kick = "against"
+            if momentum_transfer > 0:
+                required_direction = "down"
+
+            else:
+                required_direction = "up"
+
+        else:
+            return
+
+        if direction.lower() != required_direction:
+            raise ValueError(
+                "Interferometer " + self.name + ": In pulse " + str(pulse) + ", the " + arm + " arm changes from " + internal_state[pulse] + " to " + internal_state[pulse + 1]
+                + " with a momentum transfer of " + str(momentum_transfer) + " hbar k. " + process + " kicks the atom " + kick + " the light, i.e. the light has to travel "
+                + required_direction + ", but the direction of pulse " + str(pulse) + " is " + direction + "."
+            )
 
 
 class location:
