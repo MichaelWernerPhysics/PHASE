@@ -96,7 +96,7 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 
 - **One dimension:** Atoms and light move along the vertical axis. Rotations (Sagnac and Coriolis terms), transverse motion and wavefront aberrations are not modeled.
 - **Instantaneous pulses:** Every laser pulse is a momentum kick at the moment the light reaches the atom. Finite pulse durations, Rabi dynamics, populations and contrast are not modeled, PHASE returns phases only.
-- **Momentum kick:** The kick velocity includes the first and second order Doppler shift and the mass defect of the excited state, but no higher order relativistic corrections.
+- **Momentum kick:** Single photon pulses transfer the momentum of the Doppler tuned light, with momentum conservation for the mass defect of the excited state. Two-photon kicks include the first and second order Doppler shift and the mass defect. Higher order relativistic corrections are not included.
 - **Mirror jitter** only enters two-photon pulses. For single photon pulses, it is ignored.
 
 Trajectories in three dimensions (with the Coriolis and Eötvös effect and wavefront aberrations) and finite pulse durations are planned, see the [roadmap](https://github.com/MichaelWernerPhysics/PHASE/wiki#roadmap).

@@ -612,7 +612,8 @@ def numerical_phases(
         doppler_shift_pulse.append(reference_velocity_pulse[index] / c)
 
     """ Intermediate function to numerically calculate the velocity kick due to the photon momentum transfer.
-    Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included. """
+    Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included.
+    Used for the spatial kick phase of two-photon pulses, single photon pulses use single_photon_spatial_kick_phase and single_photon_kick_velocity. """
 
     def doppler_and_mass_corrected_kick_velocity(
         vel: Decimal,  # Velocity the laser frequency of the pulse is tuned to (reference_velocity_pulse), the same for both arms and both ensembles.
@@ -704,44 +705,144 @@ def numerical_phases(
         With k measured from the origin z = 0 instead, the phase would depend on the choice of the origin as soon as k changes from pulse to pulse (Doppler tuning). """
         return upper_laser_height if direction_sign(pulse = pulse) == -1 else lower_laser_height
 
-    def single_photon_temporal_kick_phase(
+    def photon_wave_number(pulse: int) -> Decimal:
+
+        """ Wave number k_i = w_i / c of the light of single photon pulse i. Its frequency w_i = k c (1 + s v_i / c) is tuned to the reference velocity v_i of the pulse (doppler_shift_pulse),
+        s is the light direction (+1 = up, -1 = down). Without the Doppler effect, k_i = k. """
+        return k_effective * (1 + direction_sign(pulse = pulse) * doppler_shift_pulse[pulse])
+
+    def single_photon_momentum_transfer(
         arm: str,  # "upper" or "lower"
         pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
-        interaction_height: Decimal,  # Height of the atom at the interaction, as in the spatial kick phase.
-        doppler_shift: Decimal,  # Doppler parameter v / c of the laser frequency of the pulse (doppler_shift_pulse).
-    ) -> Decimal:
+    ) -> tuple[Decimal, Decimal]:
 
-        """ The light travelling in direction s (+1 = up, -1 = down) has the phase s k z - w t with w = k c (1 + s doppler_shift), s.t. it is resonant with an atom moving with the reference velocity
-        of the pulse (doppler_shift_pulse).
-        The atom picks up +phase for absorption (g -> e) and -phase for stimulated emission (e -> g). Absorption kicks the atom along the light, s.t. a single photon transition with the photon momentum p (in units of ħk)
-        imprints p k z - s p w t. The spatial part p k z is contained in the spatial kick phase. Here we return the temporal part with the photon travel time s (z - z_laser) / c instead of the absolute time,
-        since the phase of the laser at emission is common to both arms. Along the light ray, both parts cancel up to the Doppler shift: The laser phase only depends on the emission time.
-        The travel time is therefore taken from the same height z as the spatial kick phase. A gravitational wave changes the arrival times of the light (and hence the time in the excited state),
-        but not the laser phase that the light carries from its emission to the atom.
-
-        Only the one photon that changes the internal state is a single photon transition. Further photon momenta of the pulse (LMT in a single instant) are LMT pairs of counter-propagating photons,
-        whose laser phase k z per photon momentum remains, see validate_single_photon_pulses_with_fsl. """
+        """ Splits the momentum transfer of a single photon pulse to the arm (units of hbar k, with the detuning factor) into (state changing photon, LMT pairs).
+        Only the one photon that changes the internal state is a single photon transition. Further photon momenta of the pulse (LMT in a single instant) are LMT pairs of counter-propagating
+        photons, see validate_single_photon_pulses_with_fsl. Without internal state change, all photon momenta are LMT pairs. """
 
         pulse = pulse % len(interaction_type)
 
         if arm == "upper":
-            trans_momentum, momentum_quanta, internal_states = trans_momentum_upper_path[pulse], momentum_quanta_upper_path, internal_state_upper_path
+            trans_momentum = trans_momentum_upper_path[pulse]
+            momentum_quanta = momentum_quanta_upper_path
+            internal_states = internal_state_upper_path
+
         else:
-            trans_momentum, momentum_quanta, internal_states = trans_momentum_lower_path[pulse], momentum_quanta_lower_path, internal_state_lower_path
+            trans_momentum = trans_momentum_lower_path[pulse]
+            momentum_quanta = momentum_quanta_lower_path
+            internal_states = internal_state_lower_path
 
         photon_number = abs(momentum_quanta[pulse + 1] - momentum_quanta[pulse])
+
         if photon_number == 0 or internal_states[pulse] == internal_states[pulse + 1]:
+            return Decimal(0), trans_momentum
+
+        state_changing_photon = trans_momentum / photon_number
+
+        return state_changing_photon, trans_momentum - state_changing_photon
+
+    def single_photon_spatial_kick_phase(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Spatial part of the laser phase imprinted by a single photon pulse. The light travelling in the direction s (+1 = up, -1 = down) has the phase s k_i (z - z_laser) - w_i (t - t_emission),
+        with the wave number k_i = w_i / c of the light (photon_wave_number). The atom picks up +phase for absorption (g -> e) and -phase for stimulated emission (e -> g), and absorption kicks the atom
+        along the light. The photon that changes the internal state, with the momentum p_1 (units of hbar k, + for a kick up), therefore imprints p_1 k_i (z - z_laser) - s p_1 w_i (t - t_emission).
+        The temporal part is single_photon_temporal_kick_phase. The LMT pairs (p_pair, see single_photon_momentum_transfer) imprint p_pair k (z - z_laser): In a pair of counter-propagating photons,
+        the first order Doppler shifts of both photons cancel. The phase is the one of the light: It does not depend on the mass of the atom (see single_photon_kick_velocity).
+        Note (previous version): The spatial part used the kick velocity per unit momentum transfer, i.e. k (1 - v^2 / (2 c^2)) + recoil_frequency v / c^2, divided by (1 + clock_mass_gain)
+        in the excited state, for all photon momenta. With the finite speed of light, it did not cancel the temporal part, which used k_i:
+        A single photon gradiometer kept a spurious kick phase, - W without the Doppler effect and -/+ 3 U - W with it (light up / down; W = U v_rec / (g T), U = Q k L g^2 T^2 / c^2),
+        and a single clock MZI measured g (1 + 2 x) instead of g (1 - x) with the Doppler effect (x = s (g T - v_0) / c). """
+
+        state_changing_photon, lmt_pairs = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )
+
+        """ Wave number of all photon momenta of the pulse: k_i for the state changing photon, k for the LMT pairs. """
+        wave_number = state_changing_photon * photon_wave_number(pulse = pulse) + lmt_pairs * k_effective
+
+        return wave_number * (interaction_height - laser_reference_height(pulse = pulse))
+
+    def single_photon_temporal_kick_phase(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        interaction_height: Decimal,  # Height of the atom at the interaction, as in the spatial kick phase.
+    ) -> Decimal:
+
+        """ Temporal part - s p_1 w_i (t - t_emission) of the laser phase imprinted by the photon that changes the internal state (see single_photon_spatial_kick_phase), with w_i = k_i c.
+        The time since the emission of the pulse is the photon travel time s (z - z_laser) / c from the laser to the interaction height z, taken from the same height as the spatial part.
+        Both parts therefore cancel: The imprinted phase is the phase of the laser at the emission, which is common to both arms and set to zero here. The kick phase of the state changing
+        photon is zero, and the signal comes from the different times both arms spend in the excited state (propagation phase). A gravitational wave changes the arrival times of the light
+        (and hence the time in the excited state), but not the laser phase that the light carries from its emission to the atom. The LMT pairs keep their laser phase k z per photon momentum.
+        Note (previous version): The spatial part used k without the first order Doppler shift and with the mass of the excited state, s.t. both parts only cancelled up to these terms. """
+
+        pulse_number = pulse % len(interaction_type)
+
+        if laser_direction[pulse_number] not in ("up", "down"):
+            raise ValueError(
+                "Single photon pulse " + str(pulse_number) + " without light direction (given: " + repr(laser_direction[pulse_number]) + ")."
+            )
+
+        """ Only the photon that changes the internal state imprints a temporal phase (index 0 of single_photon_momentum_transfer). """
+        state_changing_photon = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )[0]
+
+        if state_changing_photon == 0:
             return Decimal(0)
 
-        if laser_direction[pulse] not in ("up", "down"):
-            raise ValueError(f"Single photon pulse {pulse} without light direction (given: {laser_direction[pulse]!r}).")
+        light_direction_sign = direction_sign(pulse = pulse)
+        travel_time = light_direction_sign * (interaction_height - laser_reference_height(pulse = pulse)) / c
 
-        s = direction_sign(pulse = pulse)
-        single_photon_momentum = trans_momentum / photon_number
-        laser_height = lower_laser_height if s == 1 else upper_laser_height
-        travel_time = s * (interaction_height - laser_height) / c
+        return - light_direction_sign * state_changing_photon * travel_time * photon_wave_number(pulse = pulse) * c
 
-        return - s * single_photon_momentum * travel_time * k_effective * (1 + s * doppler_shift) * c
+    def single_photon_kick_velocity(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        velocity: Decimal,  # Velocity of the arm right before the interaction (without the relaunch of the pulse).
+    ) -> Decimal:
+
+        """ Velocity change of the arm by a single photon pulse. The pulse transfers the photon momentum hbar (p_1 k_i + p_pair k) (see single_photon_spatial_kick_phase), and the momentum m v of the arm
+        is conserved with the mass m before and m' after the pulse (m (1 + clock_mass_gain) in the excited state): v' = (m v + hbar (p_1 k_i + p_pair k)) / m'.
+        The change of the mass gives the term - v (m' - m) / m', which cancels the first order Doppler shift of k_i for an atom that moves with the reference velocity of the pulse:
+        In the rest frame of the atom, the photon has the wave number k, and the kick is hbar k / m' (up to second order in v / c).
+        Note (previous version): The kick was p hbar k / m', without the Doppler shift and without the change of the mass (and the output velocity after the last pulse took m' from the state before the pulse). """
+
+        pulse = pulse % len(interaction_type)
+
+        state_changing_photon, lmt_pairs = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )
+
+        if arm == "upper":
+            internal_states = internal_state_upper_path
+
+        else:
+            internal_states = internal_state_lower_path
+
+        """ Mass of the arm before and after the pulse, in units of the ground state mass m. """
+        if internal_states[pulse] == "e":
+            mass_before = 1 + clock_mass_gain
+
+        else:
+            mass_before = Decimal(1)
+
+        if internal_states[pulse + 1] == "e":
+            mass_after = 1 + clock_mass_gain
+
+        else:
+            mass_after = Decimal(1)
+
+        """ Transferred photon momentum divided by m, i.e. in m/s. """
+        photon_momentum = (state_changing_photon * photon_wave_number(pulse = pulse) + lmt_pairs * k_effective) * hbar_over_m
+
+        return (photon_momentum - velocity * (mass_after - mass_before)) / mass_after
 
     abs_time_upper = absolute_time_offset
     abs_time_lower = absolute_time_offset
@@ -962,34 +1063,52 @@ def numerical_phases(
     # ~~~ ("Spatial Kick Phase") ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    """ The first laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-    first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-        trans_momentum_upper_path[0]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = reference_velocity_pulse[0],
-            internal_state = internal_state_upper_path[1]
-        ).normalize()
-    )
+    if interaction_type[0] == "Single_Photon":
+        """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+        upper_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "upper",
+                pulse = 0,
+                interaction_height = first_interaction_height
+            )
+        )
+        lower_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "lower",
+                pulse = 0,
+                interaction_height = first_interaction_height
+            )
+        )
 
-    first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-        trans_momentum_lower_path[0]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = reference_velocity_pulse[0],
-            internal_state = internal_state_lower_path[1]
-        ).normalize()
-    )
+    else:
+        """ The first laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+        first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+            trans_momentum_upper_path[0]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[0],
+                internal_state = internal_state_upper_path[1]
+            ).normalize()
+        )
 
-    """ The first laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-    upper_spatial_kick_phase_list.append(
-        (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
-        * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-        / hbar_over_m
-    )
-    lower_spatial_kick_phase_list.append(
-        (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
-        * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-        / hbar_over_m
-    )
+        first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+            trans_momentum_lower_path[0]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[0],
+                internal_state = internal_state_lower_path[1]
+            ).normalize()
+        )
+
+        """ The first laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        upper_spatial_kick_phase_list.append(
+            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+            / hbar_over_m
+        )
+        lower_spatial_kick_phase_list.append(
+            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+            / hbar_over_m
+        )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Photon Flight Times ~~~
@@ -1048,14 +1167,12 @@ def numerical_phases(
             upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "upper",
                 pulse = 0,
-                interaction_height = first_interaction_height,
-                doppler_shift = doppler_shift,
+                interaction_height = first_interaction_height
             )
             lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "lower",
                 pulse = 0,
-                interaction_height = first_interaction_height,
-                doppler_shift = doppler_shift,
+                interaction_height = first_interaction_height
             )
 
         upper_temporal_kick_phase_list.append(upper_imprinted_temporal_phase)
@@ -1109,13 +1226,22 @@ def numerical_phases(
     """ Step 2:
     Next one appends the first time step after the beam splitter.
     For this we need to add the recoil velocity (trans_momentum_upper/lower_path[0] * hbar_over_m * k_effective) and include a factor of 1 / (1 + clock_mass_gain) to include the potentially higer mass of the atom if it is initiallized in the excited state.
+    This holds for two-photon pulses. Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
     With this velocity the atom is propagated through the first time window (exactly as in the while-loop below), so that the atom and the absolute time counter stay in sync. Otherwise each segment is one time window short and the next pulse hits the atom at z(T - dt).
     We also increase the absolute time counter after this step for each path.
     """
     first_interval_length = interval_length_num[0]
 
-    if internal_state_upper_path[1] == "e":
+    if interaction_type[0] == "Single_Photon":
+        kick_velocity_upper = upper_velocities_numerics[0] + single_photon_kick_velocity(
+            arm = "upper",
+            pulse = 0,
+            velocity = first_interaction_velocity
+        )
+
+    elif internal_state_upper_path[1] == "e":
         kick_velocity_upper = upper_velocities_numerics[0] + trans_momentum_upper_path[0] * hbar_over_m * k_effective / (1 + clock_mass_gain)
+
     else:
         kick_velocity_upper = upper_velocities_numerics[0] + trans_momentum_upper_path[0] * hbar_over_m * k_effective
 
@@ -1154,8 +1280,16 @@ def numerical_phases(
 
     abs_time_upper += time_window
 
-    if internal_state_lower_path[1] == "e":
+    if interaction_type[0] == "Single_Photon":
+        kick_velocity_lower = lower_velocities_numerics[0] + single_photon_kick_velocity(
+            arm = "lower",
+            pulse = 0,
+            velocity = first_interaction_velocity
+        )
+
+    elif internal_state_lower_path[1] == "e":
         kick_velocity_lower = lower_velocities_numerics[0] + trans_momentum_lower_path[0] * hbar_over_m * k_effective / (1 + clock_mass_gain)
+
     else:
         kick_velocity_lower = lower_velocities_numerics[0] + trans_momentum_lower_path[0] * hbar_over_m * k_effective
 
@@ -1757,34 +1891,52 @@ def numerical_phases(
         # ~~~ ("Spatial Kick Phase") ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        """ The next laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-        next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-            trans_momentum_upper_path[index + 1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[index + 1],
-                internal_state = internal_state_upper_path[index + 2]
-            ).normalize()
-        )
+        if interaction_type[index + 1] == "Single_Photon":
+            """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+            upper_spatial_kick_phase_list.append(
+                single_photon_spatial_kick_phase(
+                    arm = "upper",
+                    pulse = index + 1,
+                    interaction_height = next_interaction_height_upper
+                )
+            )
+            lower_spatial_kick_phase_list.append(
+                single_photon_spatial_kick_phase(
+                    arm = "lower",
+                    pulse = index + 1,
+                    interaction_height = next_interaction_height_lower
+                )
+            )
 
-        next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-            trans_momentum_lower_path[index + 1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[index + 1],
-                internal_state = internal_state_lower_path[index + 2]
-            ).normalize()
-        )
+        else:
+            """ The next laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+            next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+                trans_momentum_upper_path[index + 1]
+                * doppler_and_mass_corrected_kick_velocity(
+                    vel = reference_velocity_pulse[index + 1],
+                    internal_state = internal_state_upper_path[index + 2]
+                ).normalize()
+            )
 
-        """ The next laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-        upper_spatial_kick_phase_list.append(
-            (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
-            * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-            / hbar_over_m
-        )
-        lower_spatial_kick_phase_list.append(
-            (next_interaction_height_lower - laser_reference_height(pulse = index + 1)).normalize()
-            * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-            / hbar_over_m
-        )
+            next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+                trans_momentum_lower_path[index + 1]
+                * doppler_and_mass_corrected_kick_velocity(
+                    vel = reference_velocity_pulse[index + 1],
+                    internal_state = internal_state_lower_path[index + 2]
+                ).normalize()
+            )
+
+            """ The next laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+            upper_spatial_kick_phase_list.append(
+                (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
+                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+                / hbar_over_m
+            )
+            lower_spatial_kick_phase_list.append(
+                (next_interaction_height_lower - laser_reference_height(pulse = index + 1)).normalize()
+                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+                / hbar_over_m
+            )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         # ~~~~~ Photon Flight Times ~~~~~
@@ -1865,14 +2017,12 @@ def numerical_phases(
                 upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                     arm = "upper",
                     pulse = index + 1,
-                    interaction_height = next_interaction_height_upper,
-                    doppler_shift = doppler_shift_upper,
+                    interaction_height = next_interaction_height_upper
                 )
                 lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                     arm = "lower",
                     pulse = index + 1,
-                    interaction_height = next_interaction_height_lower,
-                    doppler_shift = doppler_shift_lower,
+                    interaction_height = next_interaction_height_lower
                 )
 
             """ Append the temporal kick phases to their respective lists. """
@@ -1959,12 +2109,24 @@ def numerical_phases(
         else:
             relaunch_vel = Decimal(0)
 
-        if internal_state_upper_path[index + 2] == "e":
+        if interaction_type[index + 1] == "Single_Photon":
+            kick_velocity_upper = (
+                next_interaction_velocity_upper
+                + relaunch_vel
+                + single_photon_kick_velocity(
+                    arm = "upper",
+                    pulse = index + 1,
+                    velocity = next_interaction_velocity_upper
+                )
+            )
+
+        elif internal_state_upper_path[index + 2] == "e":
             kick_velocity_upper = (
                 next_interaction_velocity_upper
                 + relaunch_vel
                 + trans_momentum_upper_path[index + 1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
             )
+
         else:
             kick_velocity_upper = (
                 next_interaction_velocity_upper
@@ -2012,12 +2174,24 @@ def numerical_phases(
         else:
             relaunch_vel = Decimal(0)
 
-        if internal_state_lower_path[index + 2] == "e":
+        if interaction_type[index + 1] == "Single_Photon":
+            kick_velocity_lower = (
+                next_interaction_velocity_lower
+                + relaunch_vel
+                + single_photon_kick_velocity(
+                    arm = "lower",
+                    pulse = index + 1,
+                    velocity = next_interaction_velocity_lower
+                )
+            )
+
+        elif internal_state_lower_path[index + 2] == "e":
             kick_velocity_lower = (
                 next_interaction_velocity_lower
                 + relaunch_vel
                 + trans_momentum_lower_path[index + 1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
             )
+
         else:
             kick_velocity_lower = (
                 next_interaction_velocity_lower
@@ -2653,33 +2827,51 @@ def numerical_phases(
     # ~~~ ("Spatial Kick Phase") ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    """ The last laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-    last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-        trans_momentum_upper_path[-1]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = reference_velocity_pulse[-1],
-            internal_state = internal_state_upper_path[-1]
-        ).normalize()
-    )
-    last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-        trans_momentum_lower_path[-1]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = reference_velocity_pulse[-1],
-            internal_state = internal_state_lower_path[-1]
-        ).normalize()
-    )
+    if interaction_type[-1] == "Single_Photon":
+        """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+        upper_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "upper",
+                pulse = -1,
+                interaction_height = last_interaction_height_upper
+            )
+        )
+        lower_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "lower",
+                pulse = -1,
+                interaction_height = last_interaction_height_lower
+            )
+        )
 
-    """ The last laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-    upper_spatial_kick_phase_list.append(
-        (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
-        * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-        / hbar_over_m
-    )
-    lower_spatial_kick_phase_list.append(
-        (last_interaction_height_lower - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
-        * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-        / hbar_over_m
-    )
+    else:
+        """ The last laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+        last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+            trans_momentum_upper_path[-1]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[-1],
+                internal_state = internal_state_upper_path[-1]
+            ).normalize()
+        )
+        last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+            trans_momentum_lower_path[-1]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[-1],
+                internal_state = internal_state_lower_path[-1]
+            ).normalize()
+        )
+
+        """ The last laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        upper_spatial_kick_phase_list.append(
+            (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+            / hbar_over_m
+        )
+        lower_spatial_kick_phase_list.append(
+            (last_interaction_height_lower - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+            / hbar_over_m
+        )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Photon Flight Times ~~~
@@ -2755,14 +2947,12 @@ def numerical_phases(
             upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "upper",
                 pulse = -1,
-                interaction_height = last_interaction_height_upper,
-                doppler_shift = doppler_shift_upper,
+                interaction_height = last_interaction_height_upper
             )
             lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "lower",
                 pulse = -1,
-                interaction_height = last_interaction_height_lower,
-                doppler_shift = doppler_shift_lower,
+                interaction_height = last_interaction_height_lower
             )
 
         upper_temporal_kick_phase_list.append(
@@ -2851,13 +3041,29 @@ def numerical_phases(
     time_window = last_interval_length / time_discretization
 
     # Velocities directly after the last pulse. The separation phase needs them for every detection time, also if there is no further propagation.
-    if internal_state_upper_path[-2] == "e":
+    if interaction_type[-1] == "Single_Photon":
+        output_velocity_upper = last_interaction_velocity_upper + single_photon_kick_velocity(
+            arm = "upper",
+            pulse = -1,
+            velocity = last_interaction_velocity_upper
+        )
+
+    elif internal_state_upper_path[-2] == "e":
         output_velocity_upper = last_interaction_velocity_upper + trans_momentum_upper_path[-1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
+
     else:
         output_velocity_upper = last_interaction_velocity_upper + trans_momentum_upper_path[-1] * Decimal(hbar_over_m * k_effective)
 
-    if internal_state_lower_path[-2] == "e":
+    if interaction_type[-1] == "Single_Photon":
+        output_velocity_lower = last_interaction_velocity_lower + single_photon_kick_velocity(
+            arm = "lower",
+            pulse = -1,
+            velocity = last_interaction_velocity_lower
+        )
+
+    elif internal_state_lower_path[-2] == "e":
         output_velocity_lower = last_interaction_velocity_lower + trans_momentum_lower_path[-1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
+
     else:
         output_velocity_lower = last_interaction_velocity_lower + trans_momentum_lower_path[-1] * Decimal(hbar_over_m * k_effective)
 

@@ -227,9 +227,11 @@ def test_mzi_measures_g(T, n):
 With the finite speed of light (FSL), the laser phase only depends on the emission times and the signal comes from the different times both arms spend in the excited state.
 Analytic result to first order in 1/c with x = s (g T - v0) / c:
 - Without FSL: g (1 + 2 x). This is the redshift of the excited state, i.e. its mass defect in the kinetic and potential energy.
-- FSL without Doppler effect: g (1 - x). The photon travel times change the time in the excited state by - 3 x.
-- FSL with Doppler effect: g (1 + 2 x). The Doppler tuned laser frequency cancels the - 3 x again.
-The propagation phase integrates the redshift exactly along each time step, the remaining deviation (~1e-14) is of second order in 1/c. '''
+- FSL: g (1 - x), with and without the Doppler effect. The photon travel times change the time in the excited state by - 3 x. The imprinted laser phase is the phase of the laser at the emission,
+  s.t. the Doppler tuned laser frequency does not enter the phase.
+With FSL, the recoil replaces v0 by the mean velocity of both arms after the first pulse (v0 + v_r / 2 for light up), which is ~1e-19 of g for k_clock.
+The propagation phase integrates the redshift exactly along each time step, the remaining deviation (~1e-15) is of second order in 1/c.
+Note (previous version): FSL with Doppler effect gave g (1 + 2 x), since the spatial kick phase lacked the first order Doppler shift of the light that the temporal part had. '''
 @pytest.mark.parametrize("include_FSL, include_Doppler", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("T, initial_velocity", [
     (Decimal("0.1"), Decimal(10)),
@@ -239,8 +241,14 @@ The propagation phase integrates the redshift exactly along each time step, the 
     (Decimal(1), DEFAULT_G),
 ])
 @pytest.mark.parametrize("direction", ["Up", "Down"])
-def test_clock_mzi_measures_g(direction: str, T: Decimal, initial_velocity: Decimal, include_FSL: bool, include_Doppler: bool) -> None:
-    s = 1 if direction == "Up" else -1
+def test_clock_mzi_measures_g(direction, T, initial_velocity, include_FSL, include_Doppler):
+    # Light direction s: +1 = up, -1 = down.
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
     phase = total_phase(
         interferometer = clock_mzi(T = T, direction = direction),
         initial_velocity = initial_velocity,
@@ -250,31 +258,48 @@ def test_clock_mzi_measures_g(direction: str, T: Decimal, initial_velocity: Deci
     )
 
     x = s * (DEFAULT_G * T - initial_velocity) / c
-    expected_g = DEFAULT_G * (1 - x) if include_FSL and not include_Doppler else DEFAULT_G * (1 + 2 * x)
 
-    assert relative_deviation(value = s * g_estimate(phase = phase, n = 1, k = k_clock, T = T), reference = expected_g) < 1e-13
+    if include_FSL:
+        expected_g = DEFAULT_G * (1 - x)
+
+    else:
+        expected_g = DEFAULT_G * (1 + 2 * x)
+
+    g_measured = s * g_estimate(phase = phase, n = 1, k = k_clock, T = T)
+
+    assert relative_deviation(value = g_measured, reference = expected_g) < 10 ** -13
 
 
-''' Along the light ray, the laser phase s k (z - z_laser) - w t of a single photon pulse only depends on the emission time. With the FSL (and without the Doppler tuning of the laser frequency),
-the spatial and temporal kick phase therefore cancel, up to the tiny mass defect of the excited state in the kick velocity. Without the FSL, the kick phase carries the full signal - s k g T^2. '''
+''' Along the light ray, the laser phase s k_i (z - z_laser) - w_i t of a single photon pulse only depends on the emission time. With the FSL, the imprinted phase is the laser phase at the emission:
+The spatial and temporal kick phase cancel exactly, also with the Doppler chirp, which tunes the laser to one frequency w_i = w (1 + s v_i / c) per pulse (v_i = v0 - g t_i, k_i = w_i / c in both parts).
+Without the FSL and without the chirp, the kick phase carries the full signal - s k g T^2 (with the chirp, the wave numbers k_i change it by order v / c).
+Note (previous version): With the FSL, the kick phase was 0 only up to the tiny mass defect of the excited state in the kick velocity (tolerance 1e-9), and the test ran without the Doppler chirp only. '''
+@pytest.mark.parametrize("include_Doppler", [False, True])
 @pytest.mark.parametrize("initial_velocity", [Decimal(10), Decimal(12), Decimal(14)])
 @pytest.mark.parametrize("direction", ["Up", "Down"])
-def test_single_photon_laser_phase_does_not_depend_on_trajectory(direction: str, initial_velocity: Decimal) -> None:
-    s = 1 if direction == "Up" else -1
+def test_single_photon_laser_phase_does_not_depend_on_trajectory(direction, initial_velocity, include_Doppler):
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
     settings: dict[str, Any] = dict(
         interferometer = clock_mzi(T = 1, direction = direction),
         initial_height = 0,
         initial_velocity = initial_velocity,
         gravity_model = "homogeneous",
-        include_Doppler_effect = False,
+        include_Doppler_effect = include_Doppler,
         include_internal_state_changes = True
     )
 
     kick_with_fsl = numerical_phases(include_FSL_contribution = True, **settings)[2]
     kick_without_fsl = numerical_phases(include_FSL_contribution = False, **settings)[2]
 
-    assert abs(kick_with_fsl) < Decimal("1e-9")
-    assert relative_deviation(value = kick_without_fsl, reference = - s * k_clock * DEFAULT_G) < 1e-9
+    assert abs(kick_with_fsl) < Decimal(10) ** -35
+
+    if not include_Doppler:
+        assert relative_deviation(value = kick_without_fsl, reference = - s * k_clock * DEFAULT_G) < 10 ** -9
 
 
 ''' LMT in a single instant: One photon momentum belongs to the internal state change, the other n - 1 are counter-propagating LMT pairs, whose laser phase k z remains.
