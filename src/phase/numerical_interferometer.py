@@ -565,11 +565,57 @@ def numerical_phases(
     """ Laser detuning:
     Note that we have included the pulse detunings into the trans_momentum lists above. The detunings are therefore included via the momentum transfer via these lists.  """
 
+    """ One laser frequency per pulse.
+    A pulse is emitted by one laser with one frequency, which all arms and both ensembles of a gradiometer share. With the Doppler effect, the laser frequency of pulse i is tuned to the
+    reference velocity v_i = v_0 - g t_i of the launched atoms at the nominal pulse time t_i (time_intervals from the start of the sequence), in the homogeneous field g (plus add_gravity),
+    without the recoils and plus the relaunches of the earlier pulses (mean of both arms). Between consecutive pulses, v_i changes by g T, i.e. the frequency by k g T (chirp).
+    v_i only depends on the launch velocity and the pulse times, not on the launch height, s.t. both ensembles of a gradiometer get the same frequency. The Doppler parameter of pulse i is v_i / c,
+    see doppler_and_mass_corrected_kick_velocity, single_photon_temporal_kick_phase and the temporal kick phase of two-photon pulses. Without the Doppler effect, v_i = 0.
+    Note (previous version): The laser was tuned to the velocity of each arm at its own interaction, i.e. each arm and each ensemble had its own laser frequency for the same pulse.
+    In a single photon gradiometer with the finite speed of light, this gave a spurious phase of 2 Q k L g^2 T^2 / c^2. """
+    reference_g = model_g(
+        h = Decimal(0),
+        model = "homogeneous",
+        absolute_time = Decimal(0),
+        additional_global_acceleration = add_acceleration,
+        g = g
+    )
+
+    reference_velocity_pulse = list[Decimal]()
+    relaunch_velocity = Decimal(0)
+    nominal_pulse_time = Decimal(0)
+    for index in range(len(interaction_type)):
+        if index > 0:
+            """ Relaunch at the previous pulse, mean of both arms. The relaunch at the last pulse is never needed (the relaunch lists may end before it). """
+            relaunch_sum = Decimal(0)
+            if upper_relaunches is not None:
+                relaunch_sum += Decimal(upper_relaunches[index - 1])
+
+            if lower_relaunches is not None:
+                relaunch_sum += Decimal(lower_relaunches[index - 1])
+
+            relaunch_velocity += relaunch_sum / 2
+
+            """ Nominal time of this pulse: the sum of the time intervals before it. """
+            nominal_pulse_time += interval_length_num[index - 1]
+
+        reference_velocity = initial_velocity - reference_g * nominal_pulse_time + relaunch_velocity
+
+        if include_Doppler_effect:
+            reference_velocity_pulse.append(reference_velocity)
+
+        else:
+            reference_velocity_pulse.append(Decimal(0))
+
+    doppler_shift_pulse = list[Decimal]()
+    for index in range(len(reference_velocity_pulse)):
+        doppler_shift_pulse.append(reference_velocity_pulse[index] / c)
+
     """ Intermediate function to numerically calculate the velocity kick due to the photon momentum transfer.
     Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included. """
 
     def doppler_and_mass_corrected_kick_velocity(
-        vel: Decimal,  # Atomic velocity right before the interaction.
+        vel: Decimal,  # Velocity the laser frequency of the pulse is tuned to (reference_velocity_pulse), the same for both arms and both ensembles.
         internal_state: str,  # Internal state of the atom before the interaction to know its mass for the kick velocity.
     ) -> Decimal:
 
@@ -662,10 +708,11 @@ def numerical_phases(
         arm: str,  # "upper" or "lower"
         pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
         interaction_height: Decimal,  # Height of the atom at the interaction, as in the spatial kick phase.
-        doppler_shift: Decimal,  # Doppler parameter v/c of the atom at the interaction.
+        doppler_shift: Decimal,  # Doppler parameter v / c of the laser frequency of the pulse (doppler_shift_pulse).
     ) -> Decimal:
 
-        """ The light travelling in direction s (+1 = up, -1 = down) has the phase s k z - w t with w = k c (1 + s doppler_shift), s.t. it is resonant with the moving atom.
+        """ The light travelling in direction s (+1 = up, -1 = down) has the phase s k z - w t with w = k c (1 + s doppler_shift), s.t. it is resonant with an atom moving with the reference velocity
+        of the pulse (doppler_shift_pulse).
         The atom picks up +phase for absorption (g -> e) and -phase for stimulated emission (e -> g). Absorption kicks the atom along the light, s.t. a single photon transition with the photon momentum p (in units of ħk)
         imprints p k z - s p w t. The spatial part p k z is contained in the spatial kick phase. Here we return the temporal part with the photon travel time s (z - z_laser) / c instead of the absolute time,
         since the phase of the laser at emission is common to both arms. Along the light ray, both parts cancel up to the Doppler shift: The laser phase only depends on the emission time.
@@ -868,12 +915,8 @@ def numerical_phases(
         first_interaction_height = initial_height
         first_interaction_velocity = initial_velocity
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift = first_interaction_velocity / c
-
-    else:
-        doppler_shift = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the first pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+    doppler_shift = doppler_shift_pulse[0]
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~~~ Mirror Jitter First Beam Splitter ~~~~~
@@ -923,7 +966,7 @@ def numerical_phases(
     first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
         trans_momentum_upper_path[0]
         * doppler_and_mass_corrected_kick_velocity(
-            vel = first_interaction_velocity,
+            vel = reference_velocity_pulse[0],
             internal_state = internal_state_upper_path[1]
         ).normalize()
     )
@@ -931,7 +974,7 @@ def numerical_phases(
     first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
         trans_momentum_lower_path[0]
         * doppler_and_mass_corrected_kick_velocity(
-            vel = first_interaction_velocity,
+            vel = reference_velocity_pulse[0],
             internal_state = internal_state_lower_path[1]
         ).normalize()
     )
@@ -1483,13 +1526,8 @@ def numerical_phases(
         # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        """ Doppler shift parameter used to know how much the light field needs to be Doppler detuned. """
-        if include_Doppler_effect:
-            doppler_shift_upper = next_interaction_velocity_upper / c
-
-        else:
-            """ Set to zero, if Doppler shift is not included at the beginning of the function. """
-            doppler_shift_upper = Decimal(0)
+        """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+        doppler_shift_upper = doppler_shift_pulse[index + 1]
 
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             jitter = Decimal(
@@ -1689,12 +1727,8 @@ def numerical_phases(
         # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        # Doppler parameter
-        if include_Doppler_effect:
-            doppler_shift_lower = next_interaction_velocity_lower / c
-
-        else:
-            doppler_shift_lower = Decimal(0)
+        """ Doppler parameter v / c of the laser frequency of the pulse (see doppler_shift_pulse). """
+        doppler_shift_lower = doppler_shift_pulse[index + 1]
 
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             jitter = Decimal(
@@ -1727,7 +1761,7 @@ def numerical_phases(
         next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
             trans_momentum_upper_path[index + 1]
             * doppler_and_mass_corrected_kick_velocity(
-                vel = next_interaction_velocity_upper,
+                vel = reference_velocity_pulse[index + 1],
                 internal_state = internal_state_upper_path[index + 2]
             ).normalize()
         )
@@ -1735,7 +1769,7 @@ def numerical_phases(
         next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
             trans_momentum_lower_path[index + 1]
             * doppler_and_mass_corrected_kick_velocity(
-                vel = next_interaction_velocity_lower,
+                vel = reference_velocity_pulse[index + 1],
                 internal_state = internal_state_lower_path[index + 2]
             ).normalize()
         )
@@ -2367,12 +2401,8 @@ def numerical_phases(
     # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift_upper = last_interaction_velocity_upper / c
-
-    else:
-        doppler_shift_upper = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+    doppler_shift_upper = doppler_shift_pulse[-1]
 
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         jitter = Decimal(
@@ -2593,12 +2623,8 @@ def numerical_phases(
     # ~~~ Laser Phase Noise Last Interaction Upper Path ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift_lower = last_interaction_velocity_lower / c
-
-    else:
-        doppler_shift_lower = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the pulse (see doppler_shift_pulse). """
+    doppler_shift_lower = doppler_shift_pulse[-1]
 
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         jitter = Decimal(
@@ -2631,14 +2657,14 @@ def numerical_phases(
     last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
         trans_momentum_upper_path[-1]
         * doppler_and_mass_corrected_kick_velocity(
-            vel = last_interaction_velocity_upper,
+            vel = reference_velocity_pulse[-1],
             internal_state = internal_state_upper_path[-1]
         ).normalize()
     )
     last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
         trans_momentum_lower_path[-1]
         * doppler_and_mass_corrected_kick_velocity(
-            vel = last_interaction_velocity_lower,
+            vel = reference_velocity_pulse[-1],
             internal_state = internal_state_lower_path[-1]
         ).normalize()
     )

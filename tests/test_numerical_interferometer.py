@@ -837,9 +837,11 @@ def test_mirror_jitter_is_taken_at_the_reflection_times():
     assert abs(noise - expected) < 10 ** -20
 
 
-''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, s.t. the mirror jitter cancels exactly without the Doppler effect. With the interaction times,
-it would not: they differ by Delta z / c between both ensembles. With the Doppler effect, the reflected beam is tuned to the velocity at the interaction, which differs by g Delta z / c, i.e. the
-k-vectors differ by g Delta z / c^2 = 5e-16 (relative) and the mirror jitter cancels up to this fraction. '''
+''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, and the reflected beam of a pulse has the same frequency for both (one laser frequency per pulse,
+see test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse). The mirror jitter therefore cancels exactly, with and without the Doppler effect. With the interaction times,
+it would not: they differ by Delta z / c between both ensembles.
+Note (previous version): With the Doppler effect, the reflected beam was tuned to the velocity of each arm at its interaction, which differs by g Delta z / c between the ensembles, i.e. the
+k-vectors differed by g Delta z / c^2 = 5e-16 (relative) and the mirror jitter cancelled only up to this fraction. '''
 def test_mirror_jitter_cancels_in_two_photon_gradiometer():
     interferometer = mirror_jitter_mzi(
         T = 1,
@@ -887,7 +889,64 @@ def test_mirror_jitter_cancels_in_two_photon_gradiometer():
 
     assert abs(single_interferometer_noise) > 10 ** -3
     assert abs(gradiometer_noise(include_Doppler_effect = False)) < 10 ** -20
-    assert abs(gradiometer_noise(include_Doppler_effect = True)) < Decimal(10) ** -15 * abs(single_interferometer_noise)
+    assert abs(gradiometer_noise(include_Doppler_effect = True)) < 10 ** -20
+
+
+''' One laser frequency per pulse: Laser 1 of pulse i is tuned to the reference velocity v_i = v_0 - g t_i at the nominal pulse time t_i, plus the relaunches of the earlier pulses (mean of both arms),
+without the recoils. Both arms share this frequency, although they move with different velocities. It enters the mirror jitter with the wave number k_1 (1 + v_i / c) of the reflected beam,
+i.e. the MZI picks up 2 k_1 (1 + v_i / c) w_i x(t_i + baseline / c) with the weights w = (1, -2, 1) at the reflection times. With the velocity of each arm, the weights would differ by
+v_rec / c = 4e-11 (relative), without the relaunches by 0.1 / c = 3e-10. The relaunch lists end before the last pulse: A relaunch at the last pulse has no effect. '''
+def test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse():
+    T = Decimal(1)
+    initial_velocity = Decimal(10)
+    k_1 = k_raman / 2
+    baseline = Decimal(12)
+    random_phases = random_mirror_phases(seed = 3)
+    interferometer = mzi(
+        T = T,
+        interaction_type = "Two_Photon",
+        k_vector = [k_1, k_1],
+        baseline = baseline
+    )
+    interferometer.noise = ["Mirror Jitter"]
+    interferometer.upper_relaunches = [Decimal("0.1"), Decimal("0.3")]
+    interferometer.lower_relaunches = [Decimal("0.1"), Decimal("0.1")]
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        initial_velocity = initial_velocity,
+        random_phases_mirror_jitter = random_phases,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True
+    )
+    noise_free_phase = total_phase(
+        interferometer = interferometer,
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True
+    )
+    noise = noisy_phase - noise_free_phase
+
+    """ Reference velocities of the three pulses: the mean relaunch is 0.1 m/s at the first pulse and 0.2 m/s at the second. """
+    reference_velocities = [
+        initial_velocity,
+        initial_velocity - DEFAULT_G * T + Decimal("0.1"),
+        initial_velocity - 2 * DEFAULT_G * T + Decimal("0.1") + Decimal("0.2")
+    ]
+    weights = [1, -2, 1]
+
+    expected = Decimal(0)
+    for index in range(len(weights)):
+        position = Decimal(
+            gm.create_displacement_noise_at_time(
+                random_phases = random_phases,
+                time = index * T + baseline / c
+            )
+        )
+        expected += 2 * k_1 * (1 + reference_velocities[index] / c) * weights[index] * position
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
 
 
 ''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut.
