@@ -649,19 +649,11 @@ def numerical_phases(
 
         virtual_atomic_height = initial_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
-        """ For two-photon processes and single-photon processes with an upward momentum kick, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-        This duration is altered from the gravitational wave and is stored in this variable. """
-        time_duration_photon_baseline = propagation_time_photon_full_baseline(
-            height_upper = current_upper_laser_height,
-            height_lower = current_lower_laser_height,
-            time_counter = relative_time_counter,
-        )
-
         # if interaction_type[0] == "Two_Photon" or (interaction_type[0] == "Single_Photon" and trans_momentum_upper_path[0] > 0) or (interaction_type[0] == "Single_Photon" and trans_momentum_lower_path[0] > 0):
         if interaction_type[0] == "Two_Photon":
             """ To calculate the interaction times, one need to know the interaction process.
             If this is a two-photon process, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-            We therefore start by adding the above calculated time duration to both of the time counters. """
+            We therefore start by adding the flight time over the full (stretched) baseline, from the upper laser down to the retro-reflection mirror, to the time counters. """
             delta_time = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
