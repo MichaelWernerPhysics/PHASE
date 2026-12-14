@@ -418,8 +418,8 @@ def numerical_phases(
     """ Number of time segments for each path of free propagation (argument time_discretization).
     Example: T = 1s, then each time step in the free propagation is 1ms, if time_discretization = 1000.
     The trajectories are exact in a homogeneous field and first order in the time step otherwise (with a gradient or test masses). The propagation phase integrates the Lagrangian
-    along each step (see action_per_mass): By the principle of stationary action, the error of the trajectories only enters to second order. 1000 steps resolve the gravity gradient term
-    to ~1e-9 and the signal of a test mass to ~1e-9 (relative). """
+    along each step (see action_per_mass), but along these trajectories, so it inherits their first order error. The error is small: 1000 steps resolve the gravity gradient term
+    to ~2e-9 and the signal of a test mass to ~1e-9 (relative). """
 
     """ Extract the effective k-vector for the two cases of a single photon, or a two-photon process."""
     k_vectors = interferometer.k_vector
