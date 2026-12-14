@@ -772,6 +772,124 @@ def test_mirror_jitter_is_imprinted_at_the_pulses(k_1: Decimal, k_2: Decimal) ->
     assert total_phase(interferometer = single_photon, random_phases_mirror_jitter = random_phases) == total_phase(interferometer = single_photon)
 
 
+def mirror_jitter_mzi(
+        T: Decimal | float | int = 1,
+        n: int = 1
+    ) -> Interferometer:
+
+    """ Two-photon MZI (k_1 = k_2 = k_eff / 2) with the mirror jitter switched on. """
+    interferometer = mzi(
+        T = T,
+        n = n,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.noise = ["Mirror Jitter"]
+
+    return interferometer
+
+
+def random_mirror_phases(seed: int) -> list[float]:
+    return np.random.default_rng(seed).uniform(0, 2 * np.pi, len(gm.frequencies_and_amplitudes)).tolist()
+
+
+''' With the finite speed of light, laser 1 (emitted by the upper laser at 0, T and 2 T) is reflected one baseline / c later. The mirror displacement enters at these reflection times,
+not at the (later) interaction times. Without the Doppler effect, the k-vector of the reflected beam is k_1 for all pulses. '''
+def test_mirror_jitter_is_taken_at_the_reflection_times():
+    n = 3
+    T = Decimal(1)
+    baseline = Decimal(12)
+    random_phases = random_mirror_phases(seed = 3)
+    interferometer = mirror_jitter_mzi(
+        T = T,
+        n = n
+    )
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        random_phases_mirror_jitter = random_phases,
+        include_FSL_contribution = True,
+        include_Doppler_effect = False
+    )
+    noise_free_phase = total_phase(
+        interferometer = interferometer,
+        include_FSL_contribution = True,
+        include_Doppler_effect = False
+    )
+    noise = noisy_phase - noise_free_phase
+
+    """ Mirror displacement at the reflection times of laser 1. """
+    pulse_times = [Decimal(0), T, 2 * T]
+    position = list[Decimal]()
+    for index in range(len(pulse_times)):
+        position.append(
+            Decimal(
+                gm.create_displacement_noise_at_time(
+                    random_phases = random_phases,
+                    time = pulse_times[index] + baseline / c
+                )
+            )
+        )
+
+    expected = 2 * n * k_raman / 2 * (position[0] - 2 * position[1] + position[2])
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, s.t. the mirror jitter cancels exactly without the Doppler effect. With the interaction times,
+it would not: they differ by Delta z / c between both ensembles. With the Doppler effect, the reflected beam is tuned to the velocity at the interaction, which differs by g Delta z / c, i.e. the
+k-vectors differ by g Delta z / c^2 = 5e-16 (relative) and the mirror jitter cancels up to this fraction. '''
+def test_mirror_jitter_cancels_in_two_photon_gradiometer():
+    interferometer = mirror_jitter_mzi(
+        T = 1,
+        n = 3
+    )
+    random_phases = random_mirror_phases(seed = 3)
+
+    def gradiometer_noise(include_Doppler_effect: bool) -> Decimal:
+
+        """ Gradiometer phase with minus without the mirror jitter. """
+        noisy_phase = numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = Decimal(5),
+            init_height = Decimal(0),
+            init_velocity = Decimal(10),
+            gravity_model = "homogeneous",
+            include_Doppler_effect = include_Doppler_effect,
+            random_phases_mirror_jitter = random_phases
+        )
+        noise_free_phase = numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = Decimal(5),
+            init_height = Decimal(0),
+            init_velocity = Decimal(10),
+            gravity_model = "homogeneous",
+            include_Doppler_effect = include_Doppler_effect
+        )
+
+        return noisy_phase - noise_free_phase
+
+    noisy_phase = num_phase_with_origin(
+        interferometer = interferometer,
+        init_height = Decimal(0),
+        init_velocity = Decimal(10),
+        gravity_model = "homogeneous",
+        random_phases_mirror_jitter = random_phases
+    )
+    noise_free_phase = num_phase_with_origin(
+        interferometer = interferometer,
+        init_height = Decimal(0),
+        init_velocity = Decimal(10),
+        gravity_model = "homogeneous"
+    )
+    single_interferometer_noise = noisy_phase - noise_free_phase
+
+    assert abs(single_interferometer_noise) > 10 ** -3
+    assert abs(gradiometer_noise(include_Doppler_effect = False)) < 10 ** -20
+    assert abs(gradiometer_noise(include_Doppler_effect = True)) < Decimal(10) ** -15 * abs(single_interferometer_noise)
+
+
 ''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut.
 Both lasers of two-photon pulses use the lines of the laser phase noise model. '''
 @pytest.mark.parametrize("noise_source, argument", [

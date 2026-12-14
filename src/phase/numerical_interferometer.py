@@ -590,6 +590,18 @@ def numerical_phases(
         """ +1 for light travelling up, -1 for light travelling down. Two-photon pulses and single photon pulses without direction (only allowed without the finite speed of light) count as +1. """
         return -1 if interaction_type[pulse] == "Single_Photon" and laser_direction[pulse] == "down" else 1
 
+    def mirror_reflection_time(emission_time: Decimal) -> Decimal:
+
+        """ Time at which laser 1 of a two-photon pulse, emitted by the upper laser at emission_time, is reflected at the retro-reflection mirror. The mirror displacement enters at this time.
+        It is the same for both arms and for all ensembles driven by the pulse, s.t. a common mirror displacement cancels in a gradiometer (up to the different k-vectors of the arms).
+        With the interaction time instead, it would differ by the travel time of the light between the atoms (Delta z / c). The GW strain of the baseline is neglected here.
+        Note (previous version): The mirror displacement was taken at the interaction time of each arm. """
+        if include_FSL_contribution:
+            return emission_time + (upper_laser_height - lower_laser_height) / c
+
+        else:
+            return emission_time
+
     def emission_time_of_laser_2(
         emission_time: Decimal,  # Emission time of the pulse (laser 1).
         travel_time_laser_1: Decimal,  # Photon travel time of laser 1 from the emission via the mirror to the interaction. Zero without the finite speed of light.
@@ -873,7 +885,7 @@ def numerical_phases(
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_upper
+                time = mirror_reflection_time(emission_time = first_emission_time)
             )
         )
 
@@ -1483,7 +1495,7 @@ def numerical_phases(
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
-                    time = abs_time_upper
+                    time = mirror_reflection_time(emission_time = emission_time_upper)
                 )
             )
 
@@ -1688,7 +1700,7 @@ def numerical_phases(
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
-                    time = abs_time_lower
+                    time = mirror_reflection_time(emission_time = emission_time_lower)
                 )
             )
 
@@ -2366,7 +2378,7 @@ def numerical_phases(
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_upper
+                time = mirror_reflection_time(emission_time = emission_time_upper)
             )
         )
 
@@ -2592,7 +2604,7 @@ def numerical_phases(
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_lower
+                time = mirror_reflection_time(emission_time = emission_time_lower)
             )
         )
 
