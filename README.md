@@ -25,7 +25,7 @@ with 45-digit `Decimal` precision and returns the propagation, separation and la
 
 ## What PHASE can do
 
-- **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, as instantaneous n-photon kicks) and relaunches.
+- **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, with the finite speed of light as one light pulse per photon momentum) and relaunches.
 - **Two-photon and single photon transitions:** Raman/Bragg pulses as well as clock transitions with internal states, including the mass defect of the excited state.
 - **Finite speed of light:** The photon travel time to each arm is resolved for every pulse, optionally with Doppler tuned lasers.
 - **Gravitational field:** Homogeneous or with a constant gradient, with g and the gravity gradient as parameters, plus additional global accelerations.
@@ -81,7 +81,7 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Gravity:** g > 0 points downwards. The model `"constant gradient"` uses g(z) = g - Γ z. The defaults are standard gravity, g = 9.80665 m/s², and the free-air gradient, Γ = 3.086e-6 1/s².
   Both can be passed to `numerical_phases` as `g` and `gravity_gradient`.
 - **Interferometer:** For P pulses, the momentum lists (in units of the photon momentum) and internal state lists of both arms have P + 1 entries (before, between and after the pulses),
-  `pulses` has one `LightPulse` per pulse (type `"Single_Photon"`, `"Bragg"` or `"Raman"`, k-vector, light direction and detuning) and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included.
+  `pulses` has one `LightPulse` per pulse (type `"Single_Photon"`, `"Bragg"` or `"Raman"`, k-vector, light direction, detuning and duration) and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included, and each of their photons changes the internal state.
   `k_vector` has no default: the k-vector of the photon for single photon pulses (with the finite speed of light, k c has to equal `clock_frequency`), `[k_1, k_2]` for Bragg and Raman pulses. All pulses need the same k_eff.
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers

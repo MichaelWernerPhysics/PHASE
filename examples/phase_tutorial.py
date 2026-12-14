@@ -170,8 +170,8 @@ for direction, s in (("Up", 1), ("Down", -1)):
 # %% 5. Large momentum transfer and multi-diamond geometries
 
 section("5. LMT and multi-diamond geometries")
-""" create_MZI builds Q diamonds with n photon momenta per pulse (LMT as a single instantaneous kick), driven by single photon pulses.
-The phase scales as - Q n k g T^2, up to the corrections of the finite speed of light of order g T / c. The atoms are launched with Q g T, s.t. they stay inside the baseline. """
+""" create_MZI builds Q diamonds with n photon momenta per pulse (LMT), driven by single photon pulses. With the finite speed of light, each photon is a light pulse of its own.
+The phase scales as - Q n k g T^2, up to small corrections from the finite speed of light and the timing of these light pulses. The atoms are launched with Q g T, s.t. they stay inside the baseline. """
 
 T_multi = Decimal("0.2")
 for diamonds, lmt in ((1, 1), (1, 10), (2, 10), (3, 10)):

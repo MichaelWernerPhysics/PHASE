@@ -78,12 +78,14 @@ def test_interferometer_defaults():
     assert (interferometer.lower_laser_height, interferometer.baseline, interferometer.upper_laser_height) == (-1, 12, Decimal(11))
 
 
-''' A LightPulse has no default type and k-vector. Without the finite speed of light, a single photon pulse needs no light direction, and the detuning is 0 by default. '''
+''' A LightPulse has no default type and k-vector. Without the finite speed of light, a single photon pulse needs no light direction, and the detuning is 0 by default.
+The duration (the minimum time between two split LMT pulses, see split_lmt_pulses) is 1 us by default. '''
 def test_light_pulse_defaults():
     light_pulse = LightPulse(type = "Single_Photon", k_vector = k_clock)
 
     assert light_pulse.direction is None
     assert light_pulse.detuning == 0
+    assert light_pulse.duration == Decimal("1e-6")
 
     with pytest.raises(TypeError, match = "k_vector"):
         LightPulse(type = "Single_Photon")  # type: ignore[call-arg]
@@ -138,6 +140,13 @@ def test_light_pulse_rejects_wrong_k_vectors(type, k_vector, message):
 def test_light_pulse_rejects_invalid_directions(type, k_vector, direction, message):
     with pytest.raises(ValueError, match = message):
         LightPulse(type = type, k_vector = k_vector, direction = direction)
+
+
+''' The duration of a LightPulse is the minimum time between two pulses and has to be positive. '''
+@pytest.mark.parametrize("duration", [0, -1e-6])
+def test_light_pulse_rejects_non_positive_durations(duration):
+    with pytest.raises(ValueError, match = "has to be positive"):
+        LightPulse(type = "Bragg", k_vector = [k_clock / 2, k_clock / 2], duration = duration)
 
 
 def test_upper_laser_height_is_one_baseline_above_the_lower_laser() -> None:

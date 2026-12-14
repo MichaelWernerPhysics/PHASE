@@ -32,17 +32,25 @@ class LightPulse:
             # Only needed with the finite speed of light. Two-photon pulses have no direction (None): their light geometry is fixed, see type.
             direction: str | None = None,
             # Dimensionless detuning parameter of the pulse: the momentum transfer of the pulse is multiplied by (1 + detuning).
-            detuning: int | float | Decimal = 0
+            detuning: int | float | Decimal = 0,
+            # Duration of the pulse in s, i.e. the minimum time between two pulses. The interaction itself is instantaneous; the duration is a placeholder until temporal pulse shapes exist.
+            # It is only used with the finite speed of light, where numerical_phases splits a pulse with several photon momenta per arm (LMT) into one pulse per photon momentum.
+            # The split pulses are emitted one duration apart (plus baseline / c if the light direction flips), see split_lmt_pulses in numerical_interferometer.py.
+            duration: int | float | Decimal = Decimal(10) ** -6
         ) -> None:
 
         self.type = type
         self.k_vector = k_vector
         self.direction = direction
         self.detuning = detuning
+        self.duration = duration
 
         # Validate input data
         if type not in ("Single_Photon", "Bragg", "Raman"):
             raise ValueError("A LightPulse has the type \"Single_Photon\", \"Bragg\" or \"Raman\" (given: " + str(type) + ").")
+
+        if Decimal(duration) <= 0:
+            raise ValueError("The duration of a LightPulse is the minimum time between two pulses and has to be positive (given: " + str(duration) + ").")
 
         if self.number_of_photons() == 2:
             if not isinstance(k_vector, list) or len(k_vector) != 2:
