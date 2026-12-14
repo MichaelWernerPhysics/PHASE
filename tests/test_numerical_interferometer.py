@@ -23,6 +23,7 @@ from phase.classes import (
     GGN_Noise_Model,
     GravWave,
     Interferometer,
+    LightPulse,
     StanfordMassSimplified,
     TestMass as TungstenTestMass,  # Renamed, so that pytest does not try to collect it as a test class.
 )
@@ -50,6 +51,28 @@ k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))         # Two-photon Raman k_ef
 # ~~~ Interferometer Geometries ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+def light_pulses(
+        number: int,
+        type: str,
+        k_vector: Decimal | list[Decimal],
+        direction: str | None = None
+    ) -> list[LightPulse]:
+
+    """ number light pulses of the same type, k-vector and light direction, without detuning. Each pulse is its own LightPulse object, s.t. a test can change one of them. """
+    pulses = list[LightPulse]()
+    for _ in range(number):
+        pulses.append(
+            LightPulse(
+                type = type,
+                k_vector = k_vector,
+                direction = direction,
+                detuning = 0
+            )
+        )
+
+    return pulses
+
+
 def mzi(
         T: Decimal | float | int = 1,
         n: int = 1,
@@ -63,7 +86,22 @@ def mzi(
 
     """ Mach-Zehnder interferometer with pulse separation T and n photon momenta per beam splitter. If clock = True, the kicked arm is in the excited state.
     Single photon pulses come from the lower laser (light travelling up), s.t. the absorption g -> e kicks the atom up and the stimulated emission e -> g kicks it down.
+    Each photon of a single photon pulse changes the internal state, so with the finite speed of light, clock = True needs an odd n (mach_zehnder in geometries.py also covers even n),
+    and clock = False is rejected. Without it, the photon momenta of clock = False are imprinted in a single instant without a change of the internal state.
+    interaction_type "Two_Photon" gives Raman pulses if clock = True and Bragg pulses otherwise.
     The atoms have to stay between the lasers: Tests that launch them far up or down use a larger baseline. """
+    if interaction_type == "Single_Photon":
+        pulse_type = "Single_Photon"
+        direction: str | None = "Up"
+
+    elif clock:
+        pulse_type = "Raman"
+        direction = None
+
+    else:
+        pulse_type = "Bragg"
+        direction = None
+
     return Interferometer(
         name = "MZI",
         time_intervals = [T, T],
@@ -71,13 +109,15 @@ def mzi(
         lower_momentum = [0, 0, n, 0],
         upper_internal_state = ["g", "e", "g", "g"] if clock else ["g"] * 4,
         lower_internal_state = ["g", "g", "e", "g"] if clock else ["g"] * 4,
-        interaction_type = [interaction_type] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_vector,
+        pulses = light_pulses(
+            number = 3,
+            type = pulse_type,
+            k_vector = k_vector,
+            direction = direction
+        ),
         nucleon_number = nucleon_number,
         lower_laser_height = lower_laser_height,
-        baseline = baseline,
-        single_photon_laser_direction = ["Up" if interaction_type == "Single_Photon" else None] * 3
+        baseline = baseline
     )
 
 
@@ -91,10 +131,12 @@ def mirrored_clock_mzi(T: Decimal | float | int = 1) -> Interferometer:
         lower_momentum = [0, 0, -1, 0],
         upper_internal_state = ["g", "e", "g", "g"],
         lower_internal_state = ["g", "g", "e", "g"],
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Down"] * 3
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Down"
+        )
     )
 
 
@@ -102,20 +144,33 @@ def clock_mzi(T: Decimal | float | int, direction: str) -> Interferometer:
     return mzi(T = T, n = 1, clock = True) if direction == "Up" else mirrored_clock_mzi(T = T)
 
 
-def swapped_mzi(T: Decimal | float | int = 1) -> Interferometer:
+def swapped_mzi(
+        T: Decimal | float | int = 1,
+        clock: bool = False
+    ) -> Interferometer:
 
-    """ The same MZI as above, but upper and lower arm are exchanged. """
+    """ The same MZI as above (n = 1), but upper and lower arm are exchanged. """
+    if clock:
+        upper_internal_state = ["g", "g", "e", "g"]
+        lower_internal_state = ["g", "e", "g", "g"]
+
+    else:
+        upper_internal_state = ["g"] * 4
+        lower_internal_state = ["g"] * 4
+
     return Interferometer(
         name = "Swapped MZI",
         time_intervals = [T, T],
         upper_momentum = [0, 0, 1, 0],
         lower_momentum = [0, 1, 0, 0],
-        upper_internal_state = ["g"] * 4,
-        lower_internal_state = ["g"] * 4,
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Up"] * 3
+        upper_internal_state = upper_internal_state,
+        lower_internal_state = lower_internal_state,
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Up"
+        )
     )
 
 
@@ -251,9 +306,11 @@ def test_mzi_measures_g(T, n):
 With the finite speed of light (FSL), the laser phase only depends on the emission times and the signal comes from the different times both arms spend in the excited state.
 Analytic result to first order in 1/c with x = s (g T - v0) / c:
 - Without FSL: g (1 + 2 x). This is the redshift of the excited state, i.e. its mass defect in the kinetic and potential energy.
-- FSL without Doppler effect: g (1 - x). The photon travel times change the time in the excited state by - 3 x.
-- FSL with Doppler effect: g (1 + 2 x). The Doppler tuned laser frequency cancels the - 3 x again.
-The propagation phase integrates the redshift exactly along each time step, the remaining deviation (~1e-14) is of second order in 1/c. '''
+- FSL: g (1 - x), with and without the Doppler effect. The photon travel times change the time in the excited state by - 3 x. The imprinted laser phase is the phase of the laser at the emission,
+  s.t. the Doppler tuned laser frequency does not enter the phase.
+With FSL, the recoil replaces v0 by the mean velocity of both arms after the first pulse (v0 + v_r / 2 for light up), which is ~1e-19 of g for k_clock.
+The propagation phase integrates the redshift exactly along each time step, the remaining deviation (~1e-15) is of second order in 1/c.
+Note (previous version): FSL with Doppler effect gave g (1 + 2 x), since the spatial kick phase lacked the first order Doppler shift of the light that the temporal part had. '''
 @pytest.mark.parametrize("include_FSL, include_Doppler", [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("T, initial_velocity", [
     (Decimal("0.1"), Decimal(10)),
@@ -263,8 +320,14 @@ The propagation phase integrates the redshift exactly along each time step, the 
     (Decimal(1), DEFAULT_G),
 ])
 @pytest.mark.parametrize("direction", ["Up", "Down"])
-def test_clock_mzi_measures_g(direction: str, T: Decimal, initial_velocity: Decimal, include_FSL: bool, include_Doppler: bool) -> None:
-    s = 1 if direction == "Up" else -1
+def test_clock_mzi_measures_g(direction, T, initial_velocity, include_FSL, include_Doppler):
+    # Light direction s: +1 = up, -1 = down.
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
     phase = total_phase(
         interferometer = clock_mzi(T = T, direction = direction),
         initial_velocity = initial_velocity,
@@ -274,45 +337,132 @@ def test_clock_mzi_measures_g(direction: str, T: Decimal, initial_velocity: Deci
     )
 
     x = s * (DEFAULT_G * T - initial_velocity) / c
-    expected_g = DEFAULT_G * (1 - x) if include_FSL and not include_Doppler else DEFAULT_G * (1 + 2 * x)
 
-    assert relative_deviation(value = s * g_estimate(phase = phase, n = 1, k = k_clock, T = T), reference = expected_g) < 1e-13
+    if include_FSL:
+        expected_g = DEFAULT_G * (1 - x)
+
+    else:
+        expected_g = DEFAULT_G * (1 + 2 * x)
+
+    g_measured = s * g_estimate(phase = phase, n = 1, k = k_clock, T = T)
+
+    assert relative_deviation(value = g_measured, reference = expected_g) < 10 ** -13
 
 
-''' Along the light ray, the laser phase s k (z - z_laser) - w t of a single photon pulse only depends on the emission time. With the FSL (and without the Doppler tuning of the laser frequency),
-the spatial and temporal kick phase therefore cancel, up to the tiny mass defect of the excited state in the kick velocity. Without the FSL, the kick phase carries the full signal - s k g T^2. '''
+''' Along the light ray, the laser phase s k_i (z - z_laser) - w_i t of a single photon pulse only depends on the emission time. With the FSL, the imprinted phase is the laser phase at the emission:
+The spatial and temporal kick phase cancel exactly, also with the Doppler chirp, which tunes the laser to one frequency w_i = w (1 + s v_i / c) per pulse (v_i = v0 - g t_i, k_i = w_i / c in both parts).
+Without the FSL and without the chirp, the kick phase carries the full signal - s k g T^2 (with the chirp, the wave numbers k_i change it by order v / c).
+Note (previous version): With the FSL, the kick phase was 0 only up to the tiny mass defect of the excited state in the kick velocity (tolerance 1e-9), and the test ran without the Doppler chirp only. '''
+@pytest.mark.parametrize("include_Doppler", [False, True])
 @pytest.mark.parametrize("initial_velocity", [Decimal(10), Decimal(12), Decimal(14)])
 @pytest.mark.parametrize("direction", ["Up", "Down"])
-def test_single_photon_laser_phase_does_not_depend_on_trajectory(direction: str, initial_velocity: Decimal) -> None:
-    s = 1 if direction == "Up" else -1
+def test_single_photon_laser_phase_does_not_depend_on_trajectory(direction, initial_velocity, include_Doppler):
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
     settings: dict[str, Any] = dict(
         interferometer = clock_mzi(T = 1, direction = direction),
         initial_height = 0,
         initial_velocity = initial_velocity,
         gravity_model = "homogeneous",
-        include_Doppler_effect = False,
+        include_Doppler_effect = include_Doppler,
         include_internal_state_changes = True
     )
 
     kick_with_fsl = numerical_phases(include_FSL_contribution = True, **settings)[2]
     kick_without_fsl = numerical_phases(include_FSL_contribution = False, **settings)[2]
 
-    assert abs(kick_with_fsl) < Decimal("1e-9")
-    assert relative_deviation(value = kick_without_fsl, reference = - s * k_clock * DEFAULT_G) < 1e-9
+    assert abs(kick_with_fsl) < Decimal(10) ** -35
+
+    if not include_Doppler:
+        assert relative_deviation(value = kick_without_fsl, reference = - s * k_clock * DEFAULT_G) < 10 ** -9
 
 
-''' LMT in a single instant: One photon momentum belongs to the internal state change, the other n - 1 are counter-propagating LMT pairs, whose laser phase k z remains.
-Together with the time in the excited state, the MZI measures n k g T^2. Without internal state change, all n photon momenta are LMT pairs. '''
-@pytest.mark.parametrize("n, clock", [(3, True), (100, True), (2, False)])
-def test_single_photon_lmt_in_a_single_instant_measures_g(n: int, clock: bool) -> None:
+''' Single photon LMT with the finite speed of light: Each pulse of the clock MZI is split into single photon pulses with alternating light directions (split_lmt_pulses), and each photon
+changes the internal state. The MZI measures - s n k g T^2 with the light direction s of the first pulse, to first order in 1 / c:
+- Odd n: g (1 - x / n) with x = s (g T - v_0) / c. The kicked arm is in the excited state between the pulses as for n = 1 (see test_clock_mzi_measures_g), and the photon travel times
+  of one photon per pulse remain. The other n - 1 photons come from both lasers in turns, s.t. their travel times cancel.
+- Even n: g + (v_0 + s v_rec / 2 - g T) d / T^2 with d = duration + baseline / c and the recoil velocity v_rec of the n photon momenta. The kicked arm is back in g after each pulse,
+  and the photon travel times cancel within each pulse (as many photons from each laser). Both arms are in g at the mirror pulse and need opposite kicks, so it takes one split pulse more
+  than the beam splitters, and its photons are on average d / 2 later. This timing asymmetry gives the term (2e-8 of g for v_0 = 10 m/s, 5e-7 for 14 m/s).
+k_clock makes the recoil terms negligible. The rest is of second order, 2e-14 for odd n and up to 3e-12 for even n (n d^2 / T^2).
+Note (previous version): LMT was imprinted in a single instant (one photon for the internal state change and n - 1 LMT pairs), the test used n = 3 and n = 100 with internal states,
+and n = 2 without (all photon momenta LMT pairs). It measured g to 1e-8. '''
+@pytest.mark.parametrize("initial_velocity", [Decimal(10), Decimal(14)])
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+@pytest.mark.parametrize("n", [2, 3, 4, 101])
+def test_single_photon_lmt_measures_g(n, direction, initial_velocity):
+    T = Decimal(1)
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
     phase = total_phase(
-        interferometer = mzi(T = 1, n = n, clock = clock),
+        interferometer = mach_zehnder(
+            T = T,
+            k_vector = k_clock,
+            n = n,
+            interaction_type = "Single_Photon",
+            clock = True,
+            direction = direction
+        ),
+        initial_velocity = initial_velocity,
         include_FSL_contribution = True,
         include_Doppler_effect = True,
-        include_internal_state_changes = clock
+        include_internal_state_changes = True
     )
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_clock, T = 1), reference = DEFAULT_G) < 1e-8
+    if n % 2 == 1:
+        x = s * (DEFAULT_G * T - initial_velocity) / c
+        expected_g = DEFAULT_G * (1 - x / n)
+
+    else:
+        recoil_velocity = n * Decimal(scp.hbar) * k_clock / (87 * Decimal(scp.proton_mass))
+        d = Decimal(10) ** -6 + Decimal(12) / c
+        expected_g = DEFAULT_G + (initial_velocity + s * recoil_velocity / 2 - DEFAULT_G * T) * d / T ** 2
+
+    g_measured = s * g_estimate(phase = phase, n = n, k = k_clock, T = T)
+
+    assert relative_deviation(value = g_measured, reference = expected_g) < 10 ** -11
+
+
+''' Without the finite speed of light, the n photon momenta of a pulse are imprinted in a single instant. With an even n, all of them are LMT pairs (absorption from one laser,
+stimulated emission into the other one), whose laser phase k z refers to the middle between both lasers. The closing pulse of the clock MZI, whose light comes from the other laser
+(see mach_zehnder), therefore needs no correction, and the MZI measures g exactly. With the internal states, the rest energy adds terms of second order in v / c (1e-19).
+With the LMT pairs referred to the laser of the pulse, the closing pulse added n k baseline (3400 rad for n = 2). '''
+@pytest.mark.parametrize("include_internal_state_changes", [False, True])
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+@pytest.mark.parametrize("n", [2, 4])
+def test_single_photon_lmt_with_an_even_n_measures_g_without_fsl(n, direction, include_internal_state_changes):
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
+    phase = total_phase(
+        interferometer = mach_zehnder(
+            T = 1,
+            k_vector = k_clock,
+            n = n,
+            interaction_type = "Single_Photon",
+            clock = True,
+            direction = direction
+        ),
+        include_internal_state_changes = include_internal_state_changes
+    )
+    g_measured = s * g_estimate(phase = phase, n = n, k = k_clock, T = 1)
+
+    if include_internal_state_changes:
+        assert relative_deviation(value = g_measured, reference = DEFAULT_G) < 10 ** -18
+
+    else:
+        assert relative_deviation(value = g_measured, reference = DEFAULT_G) < 10 ** -30
 
 
 def test_two_photon_mzi_measures_g():
@@ -323,22 +473,33 @@ def test_two_photon_mzi_measures_g():
 
 ''' In the two-photon MZI, the pulse reaches the atom with the beam reflected at the lower mirror, i.e. coming from below. Contrary to the single photon clock MZI above, the laser phase k_eff z of the two
 counter-propagating beams does not cancel along the light ray and carries the signal. The photon travel times then shift the pulses in time and the MZI measures g (1 - 3 (g T - v) / c),
-with the mean velocity v = v0 + v_rec / 2 of both arms after the first beam splitter (v_rec = hbar k / m).
-The correction is independent of k. A tiny k (no recoil, no arm separation) checks that both arms are timed equally and no k-independent phase remains. '''
+with the mean velocity v = v0 + v_rec / 2 of both arms after the first beam splitter (v_rec = n hbar k / m for n photon momenta).
+The correction is independent of k. A tiny k (no recoil, no arm separation) checks that both arms are timed equally and no k-independent phase remains.
+k_raman with n = 100 (v_rec = 1.17 m/s) checks the recoil term, which is 6e-9 of g there (6e-11 for n = 1).
+LMT: With the finite speed of light, each beam splitter with n > 1 photon momenta is split into n first-order Bragg pulses, emitted one duration delta = 1 us apart (split_lmt_pulses).
+The upper arm gets + 1 at j delta and - 1 at T + j delta, the lower arm + 1 at T + j delta and - 1 at 2 T + j delta (j = 0, ..., n - 1). Without the finite speed of light,
+this sequence gives - n k g T^2 for any delta in a homogeneous field (the kicks of both arms are shifted copies of each other). To first order in 1 / c, delaying a kick of c_kick photon momenta
+on the arm s (+1 upper, -1 lower) by dt changes the phase by s c_kick k v dt, where v is the mean velocity of the arm before and after the kick (the derivative of the action with respect to the kick time).
+With the delay (z_upper_laser - 2 z_mirror + z) / c, the sum over all kicks gives the additional term - (n - 1) delta (3 g T + (n + 1) v_1) / (2 T c) with v_1 = v_rec / n, i.e. the recoil
+velocity of one photon momentum. Mostly, the split pulses happen (n - 1) delta / 2 later on average, when the atoms are slower by g (n - 1) delta / 2. For n = 100 and T = 0.1 s, the term is -5e-12 of g. '''
 @pytest.mark.parametrize("k", [Decimal("1e-3"), k_clock, k_raman])
+@pytest.mark.parametrize("n", [1, 100])
 @pytest.mark.parametrize("T, initial_velocity", [
     (Decimal("0.1"), Decimal(10)),
     (Decimal("0.1"), Decimal(0)),
     (Decimal(1), Decimal(10)),
     (Decimal(1), DEFAULT_G),
 ])
-def test_two_photon_mzi_measures_g_with_finite_speed_of_light(T, initial_velocity, k):
-    phase = total_phase(interferometer = mzi(T = T, n = 1, interaction_type = "Two_Photon", k_vector = [k / 2, k / 2]), initial_velocity = initial_velocity, include_FSL_contribution = True, include_Doppler_effect = True)
+def test_two_photon_mzi_measures_g_with_finite_speed_of_light(T, initial_velocity, n, k):
+    phase = total_phase(interferometer = mzi(T = T, n = n, interaction_type = "Two_Photon", k_vector = [k / 2, k / 2]), initial_velocity = initial_velocity, include_FSL_contribution = True, include_Doppler_effect = True)
 
-    v_rec = Decimal(scp.hbar) * k / (87 * Decimal(scp.proton_mass))
-    expected_g = DEFAULT_G * (1 - 3 * (DEFAULT_G * T - initial_velocity - v_rec / 2) / c)
+    single_recoil_velocity = Decimal(scp.hbar) * k / (87 * Decimal(scp.proton_mass))
+    v_rec = n * single_recoil_velocity
+    delta = Decimal(10) ** -6
+    lmt_sequence_term = (n - 1) * delta * (3 * DEFAULT_G * T + (n + 1) * single_recoil_velocity) / (2 * T * c)
+    expected_g = DEFAULT_G * (1 - 3 * (DEFAULT_G * T - initial_velocity - v_rec / 2) / c - lmt_sequence_term)
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = 1, k = k, T = T), reference = expected_g) < 1e-12
+    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k, T = T), reference = expected_g) < 1e-12
 
 
 ''' In a homogeneous field, the total phase does not depend on the detection time: The propagation phase accumulated after the last pulse is cancelled by the change of the separation phase.
@@ -386,9 +547,11 @@ def test_detection_time_with_unequal_pulse_separations(detection_time: Decimal) 
         lower_momentum = [0, 0, 1, 0],
         upper_internal_state = ["g"] * 4,
         lower_internal_state = ["g"] * 4,
-        interaction_type = ["Two_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 3,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     settings: dict[str, Any] = dict(interferometer = interferometer)
 
@@ -408,9 +571,11 @@ def test_butterfly_phase_vanishes_in_homogeneous_field(time_discretization: int)
         lower_momentum = [0, 0, 1, 0, 0],
         upper_internal_state = ["g"] * 5,
         lower_internal_state = ["g"] * 5,
-        interaction_type = ["Two_Photon"] * 4,
-        detunings = [0] * 4,
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 4,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     # Launched with 2 g T, the atoms rise to 4.9 m and return to z = 0 at 4T.
     phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, time_discretization = time_discretization)
@@ -430,9 +595,11 @@ def test_butterfly_measures_the_light_travel_time() -> None:
         lower_momentum = [0, 0, 1, 0, 0],
         upper_internal_state = ["g"] * 5,
         lower_internal_state = ["g"] * 5,
-        interaction_type = ["Two_Photon"] * 4,
-        detunings = [0] * 4,
-        k_vector = [k_raman / 2, k_raman / 2]
+        pulses = light_pulses(
+            number = 4,
+            type = "Bragg",
+            k_vector = [k_raman / 2, k_raman / 2]
+        )
     )
     phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, include_FSL_contribution = True)
     expected = -6 * k_raman * DEFAULT_G ** 2 * T ** 3 / c
@@ -441,8 +608,12 @@ def test_butterfly_measures_the_light_travel_time() -> None:
 
 
 ''' Multi-diamond clock interferometer from the GW analysis: Q diamonds in a homogeneous field give Q times the MZI phase, i.e. phase = -Q N k g T^2.
-The launch velocity Q g T makes the fountain symmetric. For N > 1, the LMT happens in a single instant (see above). '''
-@pytest.mark.parametrize("n", [1, 2])
+The launch velocity v_0 = Q g T makes the fountain symmetric. For N > 1, each pulse is split into single photon pulses (see above).
+With an even N, both arms are in g between the pulses, and every pulse between the first and the last one takes one split pulse more (both arms need opposite kicks).
+As in the MZI, this timing asymmetry changes g by (v_0 + v_rec / 2 - Q g T) d / (Q T^2), i.e. by d v_rec / (2 Q T^2) with the symmetric launch (d = duration + baseline / c,
+v_rec = N hbar k / m, 3e-8 of g for N = 2 and Q = 1). The rest is 2e-11 for odd N and up to 8e-11 for even N.
+Note (previous version): The test used N = 1 and N = 2, imprinted in a single instant, and measured g to 1e-9. '''
+@pytest.mark.parametrize("n", [1, 2, 3, 4])
 @pytest.mark.parametrize("diamonds", [1, 2, 3])
 def test_multi_diamond_interferometer_measures_g(diamonds, n):
     T = Decimal("0.2")
@@ -454,7 +625,412 @@ def test_multi_diamond_interferometer_measures_g(diamonds, n):
         include_internal_state_changes = True
     )
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_raman, T = T, diamonds = diamonds), reference = DEFAULT_G) < 1e-9
+    if n % 2 == 1:
+        expected_g = DEFAULT_G
+
+    else:
+        recoil_velocity = n * Decimal(scp.hbar) * k_raman / (87 * Decimal(scp.proton_mass))
+        d = Decimal(10) ** -6 + Decimal(12) / c
+        expected_g = DEFAULT_G + d * recoil_velocity / (2 * diamonds * T ** 2)
+
+    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_raman, T = T, diamonds = diamonds), reference = expected_g) < 10 ** -10
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~ LMT as a sequence of light pulses (split_lmt_pulses, FSL) ~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+''' A single photon clock MZI with n = 3 photon momenta per pulse (light up) becomes 9 single photon pulses. The light alternates up, down, up, and each photon changes the internal state
+of the arm it kicks: absorption (g -> e) kicks along the light, stimulated emission (e -> g) against it, so all three photons of a pulse kick the arm in the same direction.
+The split pulses are emitted one duration (1 us) plus baseline / c apart, since the light direction flips each time, and the following interval shrinks accordingly. '''
+def test_split_lmt_pulses_of_a_clock_mzi():
+    T = Decimal(1)
+    split, original_interval_lengths = ni.split_lmt_pulses(interferometer = mzi(T = T, n = 3, clock = True))
+    interval = Decimal(10) ** -6 + Decimal(12) / c
+
+    directions = list[str | None]()
+    for pulse in split.pulses:
+        directions.append(pulse.direction)
+
+    assert directions == ["Up", "Down", "Up"] * 3
+    assert split.upper_momentum == [0, 1, 2, 3, 2, 1, 0, 0, 0, 0]
+    assert split.lower_momentum == [0, 0, 0, 0, 1, 2, 3, 2, 1, 0]
+    assert split.upper_internal_state == ["g", "e", "g", "e", "g", "e", "g", "g", "g", "g"]
+    assert split.lower_internal_state == ["g", "g", "g", "g", "e", "g", "e", "g", "e", "g"]
+    assert split.time_intervals == [interval, interval, T - 2 * interval, interval, interval, T - 2 * interval, interval, interval]
+    assert original_interval_lengths == [T] * 8
+
+
+''' With an even n, each pulse brings the kicked arm back to g. The clock MZI with n = 2 (light up) becomes 7 single photon pulses:
+- Beam splitter: up, down. The upper arm absorbs (g -> e) and emits (e -> g), both kicks point up.
+- Mirror: up, down, up. Both arms are in g and need opposite kicks: Absorption kicks along the light, so the lower arm (kick up) starts with the first split pulse
+  and the upper arm (kick down) with the second one. The light down of the second split pulse stimulates the emission of the lower arm and is absorbed by the upper arm.
+- Closing pulse: down, up. The lower arm in g is kicked down, so the light of mach_zehnder comes from the upper laser in the closing pulse.
+The mirror takes 3 split pulses, the following interval shrinks by 2 intervals. '''
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+def test_split_lmt_pulses_of_a_clock_mzi_with_an_even_number_of_photon_momenta(direction: str) -> None:
+    T = Decimal(1)
+    interferometer = mach_zehnder(
+        T = T,
+        k_vector = k_clock,
+        n = 2,
+        interaction_type = "Single_Photon",
+        clock = True,
+        direction = direction
+    )
+    split, original_interval_lengths = ni.split_lmt_pulses(interferometer = interferometer)
+    interval = Decimal(10) ** -6 + Decimal(12) / c
+
+    if direction == "Up":
+        sign = 1
+        other_direction = "Down"
+
+    else:
+        sign = -1
+        other_direction = "Up"
+
+    directions = list[str | None]()
+    for pulse in split.pulses:
+        directions.append(pulse.direction)
+
+    upper_momentum = list[int]()
+    for momentum in [0, 1, 2, 2, 1, 0, 0, 0]:
+        upper_momentum.append(sign * momentum)
+
+    lower_momentum = list[int]()
+    for momentum in [0, 0, 0, 1, 2, 2, 1, 0]:
+        lower_momentum.append(sign * momentum)
+
+    assert interferometer.upper_internal_state == interferometer.lower_internal_state == ["g"] * 4
+    assert directions == [direction, other_direction, direction, other_direction, direction, other_direction, direction]
+    assert split.upper_momentum == upper_momentum
+    assert split.lower_momentum == lower_momentum
+    assert split.upper_internal_state == ["g", "e", "g", "g", "e", "g", "g", "g"]
+    assert split.lower_internal_state == ["g", "g", "g", "e", "g", "g", "e", "g"]
+    assert split.time_intervals == [interval, T - interval, interval, interval, T - 2 * interval, interval]
+    assert original_interval_lengths == [T] * 6
+
+
+''' A Bragg MZI with n = 3 photon momenta per pulse becomes 9 first-order Bragg pulses with the same beams, emitted one duration apart (two-photon pulses have no light direction that could flip).
+Each split pulse has the type, k-vector, detuning and duration of its pulse, and the relaunch of a pulse acts on its last split pulse. '''
+def test_split_lmt_pulses_of_a_bragg_mzi():
+    T = Decimal(1)
+    duration = Decimal(10) ** -6
+    interferometer = mzi(
+        T = T,
+        n = 3,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.pulses[0].duration = 2 * duration
+    interferometer.pulses[1].detuning = Decimal("0.01")
+    interferometer.upper_relaunches = [Decimal("0.1"), Decimal("0.3")]
+    split, original_interval_lengths = ni.split_lmt_pulses(interferometer = interferometer)
+
+    types = list[str]()
+    directions = list[str | None]()
+    detunings = list[int | float | Decimal]()
+    for pulse in split.pulses:
+        types.append(pulse.type)
+        directions.append(pulse.direction)
+        detunings.append(pulse.detuning)
+        assert pulse.k_vector == [k_raman / 2, k_raman / 2]
+
+    assert types == ["Bragg"] * 9
+    assert directions == [None] * 9
+    assert detunings == [0, 0, 0, Decimal("0.01"), Decimal("0.01"), Decimal("0.01"), 0, 0, 0]
+    assert split.upper_momentum == [0, 1, 2, 3, 2, 1, 0, 0, 0, 0]
+    assert split.lower_momentum == [0, 0, 0, 0, 1, 2, 3, 2, 1, 0]
+    assert split.upper_internal_state == ["g"] * 10
+    assert split.lower_internal_state == ["g"] * 10
+    assert split.time_intervals == [2 * duration, 2 * duration, T - 4 * duration, duration, duration, T - 2 * duration, duration, duration]
+    assert original_interval_lengths == [T] * 8
+    assert split.upper_relaunches == [0, 0, Decimal("0.1"), 0, 0, Decimal("0.3"), 0, 0, 0]
+    assert split.lower_relaunches is None
+
+
+''' Interferometers without LMT (at most one photon momentum per arm and pulse) stay as they are. '''
+@pytest.mark.parametrize("interferometer", [
+    mzi(T = 1, n = 1, clock = True),
+    mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]),
+])
+def test_split_lmt_pulses_keeps_interferometers_without_lmt(interferometer):
+    split, original_interval_lengths = ni.split_lmt_pulses(interferometer = interferometer)
+
+    assert split is interferometer
+    assert original_interval_lengths == [Decimal(1), Decimal(1)]
+
+
+def interferometer_with_unequal_photon_numbers() -> Interferometer:
+
+    """ Bragg MZI with 3 photon momenta per pulse on the upper arm and 1, 2 and 3 photon momenta on the lower arm (in the order of the pulses). """
+    interferometer = mzi(
+        T = 1,
+        n = 3,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.lower_momentum = [0, 1, 3, 0]
+
+    return interferometer
+
+
+def single_photon_interferometer_with_unequal_photon_numbers() -> Interferometer:
+
+    """ Clock MZI (light up) whose mirror pulse kicks the upper arm down with 3 photon momenta (e -> g) and the lower arm up with 1 photon momentum (g -> e).
+    Both arms start with light travelling up: Stimulated emission from e kicks against the light, absorption from g along it. """
+    return Interferometer(
+        name = "MZI",
+        time_intervals = [1, 1],
+        upper_momentum = [0, 3, 0, 0],
+        lower_momentum = [0, 0, 1, 0],
+        upper_internal_state = ["g", "e", "g", "g"],
+        lower_internal_state = ["g", "g", "e", "g"],
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Up"
+        ),
+        clock_frequency = k_clock * c
+    )
+
+
+''' Both arms may receive different numbers of photon momenta in one pulse. An arm that receives photon momenta gets one per split pulse, and the arm with fewer photon momenta
+takes part in the first of its split pulses only:
+- In the Bragg MZI, the lower arm gets 1 of the 3 split pulses of the first pulse and 2 of the 3 split pulses of the mirror pulse.
+- In the clock MZI, the light of the mirror pulse alternates up, down, up. The upper arm emits, absorbs and emits, the lower arm absorbs the first photon.
+  Its closing pulse has one photon momentum and is not split. '''
+def test_split_lmt_pulses_with_different_photon_numbers_on_the_arms():
+    T = Decimal(1)
+    duration = Decimal(10) ** -6
+    interval = duration + Decimal(12) / c
+
+    bragg, bragg_interval_lengths = ni.split_lmt_pulses(interferometer = interferometer_with_unequal_photon_numbers())
+
+    assert bragg.upper_momentum == [0, 1, 2, 3, 2, 1, 0, 0, 0, 0]
+    assert bragg.lower_momentum == [0, 1, 1, 1, 2, 3, 3, 2, 1, 0]
+    assert bragg.time_intervals == [duration, duration, T - 2 * duration, duration, duration, T - 2 * duration, duration, duration]
+    assert bragg_interval_lengths == [T] * 8
+
+    clock, clock_interval_lengths = ni.split_lmt_pulses(interferometer = single_photon_interferometer_with_unequal_photon_numbers())
+    directions = list[str | None]()
+    for pulse in clock.pulses:
+        directions.append(pulse.direction)
+
+    assert directions == ["Up", "Down", "Up", "Up", "Down", "Up", "Up"]
+    assert clock.upper_momentum == [0, 1, 2, 3, 2, 1, 0, 0]
+    assert clock.lower_momentum == [0, 0, 0, 0, 1, 1, 1, 0]
+    assert clock.upper_internal_state == ["g", "e", "g", "e", "g", "e", "g", "g"]
+    assert clock.lower_internal_state == ["g", "g", "g", "g", "e", "e", "e", "g"]
+    assert clock.time_intervals == [interval, interval, T - 2 * interval, interval, interval, T - 2 * interval]
+    assert clock_interval_lengths == [T] * 6
+
+
+def bragg_mzi_with_short_duration() -> Interferometer:
+    interferometer = mzi(
+        T = 1,
+        n = 3,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    for pulse in interferometer.pulses:
+        pulse.duration = 5 * Decimal(10) ** -8
+
+    return interferometer
+
+
+def even_clock_mzi_with_closing_light_up() -> Interferometer:
+
+    """ Clock MZI with n = 2 (light up), whose closing pulse comes from the lower laser as well. The lower arm in g is kicked down there, which needs light travelling down. """
+    interferometer = mach_zehnder(
+        T = 1,
+        k_vector = k_clock,
+        n = 2,
+        interaction_type = "Single_Photon",
+        clock = True
+    )
+    interferometer.pulses[2].direction = "Up"
+
+    return interferometer
+
+
+''' The split pulses follow from the internal states. The splitting fails if
+- a Raman pulse transfers several photon momenta (the effective k-vector would have to alternate, not supported yet),
+- the photon momenta do not fit the internal states: Each photon of a single photon pulse changes the internal state, so an odd number of photon momenta has to change it
+  (it does not in mzi with clock = False) and an even number has to keep it (it does not in mzi with clock = True and n = 2),
+- no arm can start with the light direction of the pulse, i.e. it is not the light direction of the first photon,
+- the duration of a Bragg pulse is shorter than the light travel time 2 baseline / c (80 ns for 12 m), s.t. the next pulse could reach the atom before the previous one,
+- the split sequence does not fit into the interval to the next pulse (3 pulses take 2 us).
+Note (previous version): Both arms had to receive the same number of photon momenta (or none), and both had to start with the first split pulse. The sequences of the tests
+test_split_lmt_pulses_of_a_clock_mzi_with_an_even_number_of_photon_momenta and test_split_lmt_pulses_with_different_photon_numbers_on_the_arms were rejected. '''
+@pytest.mark.parametrize("interferometer, message", [
+    (mzi(T = 1, n = 3, interaction_type = "Two_Photon", clock = True, k_vector = [k_raman / 2, k_raman / 2]), "Raman pulse with 3 photon momenta"),
+    (mzi(T = 1, n = 3, clock = False), "so an odd number changes it, but the upper arm stays in g"),
+    (mzi(T = 1, n = 2, clock = True), "so an even number keeps it, but the upper arm goes from g to e"),
+    (even_clock_mzi_with_closing_light_up(), "the first photon of each arm needs light travelling down"),
+    (bragg_mzi_with_short_duration(), "the duration has to be longer"),
+    (mzi(T = Decimal("1.5e-6"), n = 3, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]), "the interval to the next pulse is only"),
+])
+def test_split_lmt_pulses_rejects_sequences_that_do_not_fit(interferometer, message):
+    with pytest.raises(ValueError, match = message):
+        ni.split_lmt_pulses(interferometer = interferometer)
+
+
+def written_out_clock_mzi(mirror_shift: Decimal) -> Interferometer:
+
+    """ The clock MZI with n = 2 photon momenta per pulse (light up), written out pulse by pulse as split_lmt_pulses splits it (see above): one photon momentum per arm and LightPulse.
+    The 3 pulses of the mirror are emitted mirror_shift earlier. """
+    T = Decimal(1)
+    interval = Decimal(10) ** -6 + Decimal(12) / c
+    directions = ["Up", "Down", "Up", "Down", "Up", "Down", "Up"]
+
+    pulses = list[LightPulse]()
+    for index in range(len(directions)):
+        pulses.append(
+            LightPulse(
+                type = "Single_Photon",
+                k_vector = k_clock,
+                direction = directions[index],
+                detuning = 0
+            )
+        )
+
+    return Interferometer(
+        name = "Written out MZI",
+        time_intervals = [interval, T - interval - mirror_shift, interval, interval, T - 2 * interval + mirror_shift, interval],
+        upper_momentum = [0, 1, 2, 2, 1, 0, 0, 0],
+        lower_momentum = [0, 0, 0, 1, 2, 2, 1, 0],
+        upper_internal_state = ["g", "e", "g", "g", "e", "g", "g", "g"],
+        lower_internal_state = ["g", "g", "g", "e", "g", "g", "e", "g"],
+        pulses = pulses
+    )
+
+
+''' Any other sequence of light pulses can be written out pulse by pulse, with at most one photon momentum per arm and LightPulse. split_lmt_pulses keeps it, and numerical_phases
+computes it as given:
+- The clock MZI with n = 2, written out as split_lmt_pulses splits it, has the phase of mach_zehnder with n = 2. Both differ by up to 4e-17 rad, since each written out interval of 1 us
+  has 1000 time steps instead of one.
+- With the mirror pulse half an interval d = duration + baseline / c earlier, its photons are centered between the beam splitters. The timing asymmetry of the split pulses
+  (see test_single_photon_lmt_measures_g) then vanishes: The MZI measures g to 3e-13 instead of g + (v_0 + v_rec / 2 - g T) d / T^2. '''
+@pytest.mark.parametrize("initial_velocity", [Decimal(10), Decimal(14)])
+def test_written_out_lmt_sequence_is_computed_as_given(initial_velocity):
+    T = Decimal(1)
+    d = Decimal(10) ** -6 + Decimal(12) / c
+    settings: dict[str, Any] = dict(
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True,
+        include_internal_state_changes = True
+    )
+
+    written_out = written_out_clock_mzi(mirror_shift = Decimal(0))
+    split, _ = ni.split_lmt_pulses(interferometer = written_out)
+
+    automatic_phase = total_phase(
+        interferometer = mach_zehnder(
+            T = T,
+            k_vector = k_clock,
+            n = 2,
+            interaction_type = "Single_Photon",
+            clock = True
+        ),
+        **settings
+    )
+    written_out_phase = total_phase(interferometer = written_out, **settings)
+    centered_phase = total_phase(interferometer = written_out_clock_mzi(mirror_shift = d / 2), **settings)
+
+    recoil_velocity = 2 * Decimal(scp.hbar) * k_clock / (87 * Decimal(scp.proton_mass))
+    expected_g = DEFAULT_G + (initial_velocity + recoil_velocity / 2 - DEFAULT_G * T) * d / T ** 2
+
+    assert split is written_out
+    assert abs(written_out_phase - automatic_phase) < 10 ** -15
+    assert relative_deviation(value = g_estimate(phase = automatic_phase, n = 2, k = k_clock, T = T), reference = expected_g) < 10 ** -11
+    assert relative_deviation(value = g_estimate(phase = centered_phase, n = 2, k = k_clock, T = T), reference = DEFAULT_G) < 10 ** -12
+
+
+''' Without the finite speed of light, numerical_phases keeps the single instant: The clock MZI with n = 3 measures g in the kick phase (- 3 k g T^2), as before the split pulses existed.
+With the finite speed of light, the split pulses imprint the phase of the light at their emission, so the kick phase vanishes (as for n = 1) and the signal is in the propagation phase. '''
+def test_numerical_phases_splits_lmt_pulses_only_with_fsl():
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(T = 1, n = 3, clock = True),
+        initial_height = 0,
+        initial_velocity = 10,
+        include_Doppler_effect = False,
+        include_internal_state_changes = True
+    )
+
+    without_fsl = numerical_phases(include_FSL_contribution = False, **settings)
+    with_fsl = numerical_phases(include_FSL_contribution = True, **settings)
+
+    assert relative_deviation(value = g_estimate(phase = without_fsl[2], n = 3, k = k_clock, T = 1), reference = DEFAULT_G) < 10 ** -6
+    assert abs(with_fsl[2]) < 10 ** -9
+
+
+''' Each interval of a split sequence (1 us plus baseline / c) gets its share of the time steps of the original interval, at least one, and the long intervals keep their 1000 steps.
+In the trajectory of each arm, a split interval adds three entries: one time step (the interval minus the light travel time, which the time counter already contains), the final step
+of zero length that ends each interval at the next emission, and the light travel time of the next pulse. The clock MZI with n = 3 has 6 split intervals, i.e. 18 entries more than with n = 1.
+With 1000 steps per split interval, it would be about 6000 more. '''
+def test_split_lmt_pulses_get_their_share_of_the_time_steps():
+    settings: dict[str, Any] = dict(
+        initial_height = 0,
+        initial_velocity = 10,
+        include_FSL_contribution = True,
+        include_internal_state_changes = True,
+        time_discretization = 1000
+    )
+
+    split = numerical_phases(interferometer = mzi(T = 1, n = 3, clock = True), **settings)
+    single = numerical_phases(interferometer = mzi(T = 1, n = 1, clock = True), **settings)
+
+    assert len(split[3]) - len(single[3]) == 18
+    assert len(split[4]) - len(single[4]) == 18
+
+
+''' Gravitational wave response of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul (see test_gradiometer_gravitational_wave_response_matches_analytical_formula), now with n = 3 and
+n = 4 photon momenta per pulse: 2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Each pulse is split into single photon pulses with alternating light directions, and each photon
+crosses the baseline between the ensembles, so the response grows with n. With n = 4, the kicked arm is back in g after each pulse, and the pulses between the first and the last one
+take 5 split pulses (both arms in g need opposite kicks, see split_lmt_pulses). The response agrees with the formula to 3e-8 for n = 3 and to 2e-10 for n = 4.
+Note (previous version): The n photon momenta were imprinted in a single instant. Only the photon that changes the internal state carried the light travel time, the other n - 1 were LMT pairs,
+and the response was 1 / n of the analytical one (0.333333 for n = 3). '''
+@pytest.mark.slow
+@pytest.mark.parametrize("n", [3, 4])
+@pytest.mark.parametrize("direction, kick", [("Up", 1), ("Down", -1)])
+def test_gradiometer_gravitational_wave_response_with_lmt_matches_analytical_formula(direction, kick, n):
+    k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))
+    T = Decimal("0.5")
+    Q = 5
+    L = Decimal("69.3274")
+    h = 10 ** -15
+    f = 1
+    recoil_velocity = n * Decimal(scp.hbar) * k_Sr / (87 * Decimal(scp.m_p))
+    # Launch velocity g Q T (the atoms fall back after 2 Q T), reduced by the recoil of the first pulse along its kick direction.
+    initial_velocity = Decimal("9.81") * Q * T - kick * recoil_velocity
+    settings: dict[str, Any] = dict(
+        interferometer = create_MZI(
+            time = T,
+            diamonds = Q,
+            N_LMT = n,
+            k_eff = k_Sr,
+            lower_laser_height = -1,
+            baseline = 102,
+            direction = direction
+        ),
+        height_delta = L,
+        init_height = Decimal(0),
+        init_velocity = initial_velocity,
+        phase_output = "Propagation",
+        include_internal_state_changes = True,
+        time_discretization = 100,
+    )
+    phase_with_gw = numerical_same_interferometer_height_difference(gw = GravWave(frequency = f, strain = h), **settings)
+    phase_without_gw = numerical_same_interferometer_height_difference(**settings)
+    response = phase_with_gw - phase_without_gw
+
+    x = 2 * np.pi * f * float(L) / (2 * scp.speed_of_light)
+    analytical_response = 2 * Q * n * float(k_Sr) * h * float(L) * np.sin(n * x) / (n * x) * np.cos((n - 1) * x) * np.cos(x)
+
+    assert abs(- kick * float(response) / analytical_response - 1) < 10 ** -6
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -498,16 +1074,17 @@ def test_phase_does_not_depend_on_absolute_time_offset():
 
 ''' With a test mass (tungsten), both arms have to feel its gravity in every propagation step. Exchanging the arms then flips the sign of the phase exactly,
 for the detection directly after the last pulse and after a detection time. With the FSL, the last propagation step before a pulse is shorter than a time window
-(it has zero length without the FSL), which covers this step as well. '''
+(it has zero length without the FSL), which covers this step as well.
+Note (previous version): The test used the MZI with single photon pulses without a change of the internal state, which the FSL no longer accepts. '''
 @pytest.mark.parametrize("include_FSL", [False, True])
 @pytest.mark.parametrize("detection_time", [Decimal(0), Decimal("0.05")])
 def test_test_mass_acts_on_both_arms(detection_time: Decimal, include_FSL: bool) -> None:
-    settings: dict[str, Any] = dict(detection_time = detection_time, include_FSL_contribution = include_FSL)
+    settings: dict[str, Any] = dict(detection_time = detection_time, include_FSL_contribution = include_FSL, include_internal_state_changes = True)
     test_mass: dict[str, Any] = dict(test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0), tungsten_positions = [4.0])
-    phase = total_phase(interferometer = mzi(), **settings, **test_mass)
-    swapped = total_phase(interferometer = swapped_mzi(), **settings, **test_mass)
+    phase = total_phase(interferometer = mzi(clock = True), **settings, **test_mass)
+    swapped = total_phase(interferometer = swapped_mzi(clock = True), **settings, **test_mass)
 
-    assert abs(phase - total_phase(interferometer = mzi(), **settings)) > Decimal("1e-10")
+    assert abs(phase - total_phase(interferometer = mzi(clock = True), **settings)) > Decimal("1e-10")
     assert abs(phase + swapped) < Decimal("1e-20")
 
 
@@ -733,8 +1310,15 @@ def test_ggn_noise_realization_is_fixed_by_seed(model, noise_type):
 
 def laser_noise_mzi(T: Decimal | float | int = 1, n: int = 1) -> Interferometer:
 
-    """ The MZI from above with the laser phase noise switched on. It only contributes if random phases are passed. """
-    interferometer = mzi(T = T, n = n)
+    """ The clock MZI (light up) with the laser phase noise switched on. It only contributes if random phases are passed.
+    Note (previous version): The MZI had single photon pulses without a change of the internal state. """
+    interferometer = mach_zehnder(
+        T = T,
+        k_vector = k_clock,
+        n = n,
+        interaction_type = "Single_Photon",
+        clock = True
+    )
     interferometer.noise = ["Laser Phase"]
     return interferometer
 
@@ -743,17 +1327,32 @@ def random_laser_phases(seed: int) -> list[float]:
     return np.random.default_rng(seed).uniform(0, 2 * np.pi, len(lpn.frequencies_and_noise)).tolist()
 
 
-''' The laser phase travels with the light, so the atom picks up the laser phase noise of the emission times 0, T and 2T -- not of the (photon travel time later) interaction times. The MZI combines them to n * (phi(0) - 2 phi(T) + phi(2T)). '''
+''' The laser phase travels with the light, so the atom picks up the laser phase noise of the emission times -- not of the (photon travel time later) interaction times.
+In the clock MZI with n = 3, each pulse is split into 3 single photon pulses, emitted at j d after the pulse (j = 0, 1, 2, d = duration + baseline / c) with alternating light
+directions (see split_lmt_pulses). Absorption imprints + phi and stimulated emission - phi, so the photons of an arm alternate in sign, and the MZI combines them to
+the sum of (-1)^j (phi(j d) - 2 phi(T + j d) + phi(2T + j d)). It differs from phi(0) - 2 phi(T) + phi(2T) by about the noise slope times d (1e-7 rad).
+Note (previous version): The MZI had single photon pulses without a change of the internal state, imprinted in a single instant, and the test expected n (phi(0) - 2 phi(T) + phi(2T)). '''
 def test_laser_phase_noise_is_imprinted_at_the_emission_times():
-    n, T = 3, Decimal(1)
+    n = 3
+    T = Decimal(1)
+    d = Decimal(10) ** -6 + Decimal(12) / c
     laser_phases = random_laser_phases(seed = 1)
-    settings = dict(interferometer = laser_noise_mzi(T = T, n = n), include_FSL_contribution = True, include_Doppler_effect = True)
+    settings: dict[str, Any] = dict(interferometer = laser_noise_mzi(T = T, n = n), include_FSL_contribution = True, include_Doppler_effect = True, include_internal_state_changes = True)
 
     noise = total_phase(random_phases_laser_noise = laser_phases, **settings) - total_phase(**settings)
-    expected = n * (phase_noise(phase_noise_model_phases = laser_phases, time = 0) - 2 * phase_noise(phase_noise_model_phases = laser_phases, time = T) + phase_noise(phase_noise_model_phases = laser_phases, time = 2 * T))
+
+    expected = Decimal(0)
+    for j in range(n):
+        first_pulse = phase_noise(phase_noise_model_phases = laser_phases, time = j * d)
+        mirror_pulse = phase_noise(phase_noise_model_phases = laser_phases, time = T + j * d)
+        closing_pulse = phase_noise(phase_noise_model_phases = laser_phases, time = 2 * T + j * d)
+        expected += (-1) ** j * (first_pulse - 2 * mirror_pulse + closing_pulse)
+
+    nominal_times = phase_noise(phase_noise_model_phases = laser_phases, time = 0) - 2 * phase_noise(phase_noise_model_phases = laser_phases, time = T) + phase_noise(phase_noise_model_phases = laser_phases, time = 2 * T)
 
     assert expected != 0
     assert abs(noise - expected) < Decimal("1e-20")
+    assert abs(noise - nominal_times) > Decimal("1e-9")
 
 
 ''' In the clock MZI, the laser phase is imprinted with + for the absorption and - for the stimulated emission, independent of the light direction: phi(0) - 2 phi(T) + phi(2T) in both cases.
@@ -796,19 +1395,225 @@ def test_mirror_jitter_is_imprinted_at_the_pulses(k_1: Decimal, k_2: Decimal) ->
     assert total_phase(interferometer = single_photon, random_phases_mirror_jitter = random_phases) == total_phase(interferometer = single_photon)
 
 
-''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut. '''
-@pytest.mark.parametrize("noise_source, argument", [("Laser Phase", "random_phases_laser_noise"), ("Mirror Jitter", "random_phases_mirror_jitter")])
+def mirror_jitter_mzi(
+        T: Decimal | float | int = 1,
+        n: int = 1
+    ) -> Interferometer:
+
+    """ Two-photon MZI (k_1 = k_2 = k_eff / 2) with the mirror jitter switched on. """
+    interferometer = mzi(
+        T = T,
+        n = n,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.noise = ["Mirror Jitter"]
+
+    return interferometer
+
+
+def random_mirror_phases(seed: int) -> list[float]:
+    return np.random.default_rng(seed).uniform(0, 2 * np.pi, len(gm.frequencies_and_amplitudes)).tolist()
+
+
+''' With the finite speed of light, laser 1 (emitted by the upper laser at 0, T and 2 T) is reflected one baseline / c later. The mirror displacement enters at these reflection times,
+not at the (later) interaction times. Without the Doppler effect, the k-vector of the reflected beam is k_1 for all pulses.
+With LMT (n = 3), each pulse is split into n Bragg pulses, emitted at t + j delta (j = 0, ..., n - 1, delta = 1 us, see split_lmt_pulses), and each one picks up the mirror at its own reflection time.
+Note (previous version): The n photon momenta were imprinted in a single instant, i.e. the mirror entered n times at the reflection times of 0, T and 2 T. '''
+def test_mirror_jitter_is_taken_at_the_reflection_times():
+    n = 3
+    T = Decimal(1)
+    baseline = Decimal(12)
+    delta = Decimal(10) ** -6
+    random_phases = random_mirror_phases(seed = 3)
+    interferometer = mirror_jitter_mzi(
+        T = T,
+        n = n
+    )
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        random_phases_mirror_jitter = random_phases,
+        include_FSL_contribution = True,
+        include_Doppler_effect = False
+    )
+    noise_free_phase = total_phase(
+        interferometer = interferometer,
+        include_FSL_contribution = True,
+        include_Doppler_effect = False
+    )
+    noise = noisy_phase - noise_free_phase
+
+    """ Mirror displacement at the reflection times of laser 1, for each of the n split pulses of the pulses at 0, T and 2 T. """
+    pulse_times = [Decimal(0), T, 2 * T]
+    weights = [1, -2, 1]
+    expected = Decimal(0)
+    for j in range(n):
+        for index in range(len(pulse_times)):
+            position = Decimal(
+                gm.create_displacement_noise_at_time(
+                    random_phases = random_phases,
+                    time = pulse_times[index] + j * delta + baseline / c
+                )
+            )
+            expected += 2 * k_raman / 2 * weights[index] * position
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, and the reflected beam of a pulse has the same frequency for both (one laser frequency per pulse,
+see test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse). The mirror jitter therefore cancels exactly, with and without the Doppler effect. With the interaction times,
+it would not: they differ by Delta z / c between both ensembles.
+Note (previous version): With the Doppler effect, the reflected beam was tuned to the velocity of each arm at its interaction, which differs by g Delta z / c between the ensembles, i.e. the
+k-vectors differed by g Delta z / c^2 = 5e-16 (relative) and the mirror jitter cancelled only up to this fraction. '''
+def test_mirror_jitter_cancels_in_two_photon_gradiometer():
+    interferometer = mirror_jitter_mzi(
+        T = 1,
+        n = 3
+    )
+    random_phases = random_mirror_phases(seed = 3)
+
+    def gradiometer_noise(include_Doppler_effect: bool) -> Decimal:
+
+        """ Gradiometer phase with minus without the mirror jitter. """
+        noisy_phase = numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = Decimal(5),
+            init_height = Decimal(0),
+            init_velocity = Decimal(10),
+            gravity_model = "homogeneous",
+            include_Doppler_effect = include_Doppler_effect,
+            random_phases_mirror_jitter = random_phases
+        )
+        noise_free_phase = numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = Decimal(5),
+            init_height = Decimal(0),
+            init_velocity = Decimal(10),
+            gravity_model = "homogeneous",
+            include_Doppler_effect = include_Doppler_effect
+        )
+
+        return noisy_phase - noise_free_phase
+
+    noisy_phase = num_phase_with_origin(
+        interferometer = interferometer,
+        init_height = Decimal(0),
+        init_velocity = Decimal(10),
+        gravity_model = "homogeneous",
+        random_phases_mirror_jitter = random_phases
+    )
+    noise_free_phase = num_phase_with_origin(
+        interferometer = interferometer,
+        init_height = Decimal(0),
+        init_velocity = Decimal(10),
+        gravity_model = "homogeneous"
+    )
+    single_interferometer_noise = noisy_phase - noise_free_phase
+
+    assert abs(single_interferometer_noise) > 10 ** -3
+    assert abs(gradiometer_noise(include_Doppler_effect = False)) < 10 ** -20
+    assert abs(gradiometer_noise(include_Doppler_effect = True)) < 10 ** -20
+
+
+''' One laser frequency per pulse: Laser 1 of pulse i is tuned to the reference velocity v_i = v_0 - g t_i at the nominal pulse time t_i, plus the relaunches of the earlier pulses (mean of both arms),
+without the recoils. Both arms share this frequency, although they move with different velocities. It enters the mirror jitter with the wave number k_1 (1 + v_i / c) of the reflected beam,
+i.e. the MZI picks up 2 k_1 (1 + v_i / c) w_i x(t_i + baseline / c) with the weights w = (1, -2, 1) at the reflection times. With the velocity of each arm, the weights would differ by
+v_rec / c = 4e-11 (relative), without the relaunches by 0.1 / c = 3e-10. The relaunch lists end before the last pulse: A relaunch at the last pulse has no effect. '''
+def test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse():
+    T = Decimal(1)
+    initial_velocity = Decimal(10)
+    k_1 = k_raman / 2
+    baseline = Decimal(12)
+    random_phases = random_mirror_phases(seed = 3)
+    interferometer = mzi(
+        T = T,
+        interaction_type = "Two_Photon",
+        k_vector = [k_1, k_1],
+        baseline = baseline
+    )
+    interferometer.noise = ["Mirror Jitter"]
+    interferometer.upper_relaunches = [Decimal("0.1"), Decimal("0.3")]
+    interferometer.lower_relaunches = [Decimal("0.1"), Decimal("0.1")]
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        initial_velocity = initial_velocity,
+        random_phases_mirror_jitter = random_phases,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True
+    )
+    noise_free_phase = total_phase(
+        interferometer = interferometer,
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True
+    )
+    noise = noisy_phase - noise_free_phase
+
+    """ Reference velocities of the three pulses: the mean relaunch is 0.1 m/s at the first pulse and 0.2 m/s at the second. """
+    reference_velocities = [
+        initial_velocity,
+        initial_velocity - DEFAULT_G * T + Decimal("0.1"),
+        initial_velocity - 2 * DEFAULT_G * T + Decimal("0.1") + Decimal("0.2")
+    ]
+    weights = [1, -2, 1]
+
+    expected = Decimal(0)
+    for index in range(len(weights)):
+        position = Decimal(
+            gm.create_displacement_noise_at_time(
+                random_phases = random_phases,
+                time = index * T + baseline / c
+            )
+        )
+        expected += 2 * k_1 * (1 + reference_velocities[index] / c) * weights[index] * position
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' One random phase per line of the noise model: A shorter list would drop lines (laser phase noise) or fail with an IndexError (mirror jitter), a longer one would be cut.
+Both lasers of two-photon pulses use the lines of the laser phase noise model. '''
+@pytest.mark.parametrize("noise_source, argument", [
+    ("Laser Phase", "random_phases_laser_noise"),
+    ("Laser Phase", "random_phases_laser_noise_2"),
+    ("Mirror Jitter", "random_phases_mirror_jitter"),
+])
 @pytest.mark.parametrize("difference", [-1, 1])
-def test_random_phases_need_one_phase_per_line(noise_source: str, argument: str, difference: int) -> None:
-    number_of_lines = len(lpn.frequencies_and_noise) if noise_source == "Laser Phase" else len(gm.frequencies_and_amplitudes)
-    interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+def test_random_phases_need_one_phase_per_line(noise_source, argument, difference):
+    interferometer = mzi(
+        T = 1,
+        n = 1,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
     interferometer.noise = [noise_source]
 
-    with pytest.raises(ValueError, match = f"{argument} needs one random phase per line of the noise model, i.e. {number_of_lines}"):
-        total_phase(interferometer = interferometer, **{argument: [0.0] * (number_of_lines + difference)})
+    # Two-photon pulses with laser phase noise need the random phases of both lasers.
+    if noise_source == "Laser Phase":
+        number_of_lines = len(lpn.frequencies_and_noise)
+        one_phase_per_line = dict(
+            random_phases_laser_noise = [0.0] * number_of_lines,
+            random_phases_laser_noise_2 = [0.0] * number_of_lines
+        )
+
+    else:
+        number_of_lines = len(gm.frequencies_and_amplitudes)
+        one_phase_per_line = dict(
+            random_phases_mirror_jitter = [0.0] * number_of_lines
+        )
+
+    # The same phases, but the tested argument has one phase too few or too many.
+    wrong_number_of_phases = dict(one_phase_per_line)
+    wrong_number_of_phases[argument] = [0.0] * (number_of_lines + difference)
+
+    with pytest.raises(ValueError, match = argument + " needs one random phase per line of the noise model, i.e. " + str(number_of_lines)):
+        total_phase(interferometer = interferometer, **wrong_number_of_phases)
 
     # One phase per line is accepted.
-    total_phase(interferometer = interferometer, **{argument: [0.0] * number_of_lines})
+    total_phase(interferometer = interferometer, **one_phase_per_line)
 
 
 ''' The number of lines is read at every call: set_white_phase_noise replaces the noise model, and the random phases have to follow it. '''
@@ -833,20 +1638,315 @@ def test_random_phases_without_noise_source_are_ignored_with_a_warning() -> None
     assert phase == total_phase(interferometer = mzi())
 
 
-''' Both ensembles of a single-photon gradiometer are driven by the same pulses of the same laser, so the laser phase noise cancels in the differential phase. '''
-def test_laser_phase_noise_cancels_in_single_photon_gradiometer() -> None:
+''' Both ensembles of a single-photon gradiometer are driven by the same pulses of the same laser, so the laser phase noise cancels in the differential phase.
+With LMT, both ensembles share the emission times of the split pulses, also with an even n (the mirror pulse takes one split pulse more, see split_lmt_pulses).
+Note (previous version): The test used n = 1000 photon momenta in a single instant, without a change of the internal state. '''
+@pytest.mark.parametrize("n", [1, 3, 4])
+def test_laser_phase_noise_cancels_in_single_photon_gradiometer(n: int) -> None:
     settings: dict[str, Any] = dict(
-        interferometer = laser_noise_mzi(T = 1, n = 1000),
+        interferometer = laser_noise_mzi(T = 1, n = n),
         height_delta = Decimal(5),
         init_height = Decimal(0),
         init_velocity = Decimal(10),
         gravity_model = "constant gradient",
+        include_internal_state_changes = True,
     )
 
     noisy_phase = numerical_same_interferometer_height_difference(random_phases_laser_noise = random_laser_phases(seed = 1), **settings)
     noise_free_phase = numerical_same_interferometer_height_difference(**settings)
 
     assert abs(noisy_phase - noise_free_phase) < Decimal("1e-20")
+
+
+def two_photon_laser_noise_mzi(
+        T: Decimal | float | int = 1,
+        n: int = 1
+    ) -> Interferometer:
+
+    """ Two-photon MZI (k_1 = k_2 = k_eff / 2) with the laser phase noise switched on. """
+    interferometer = mzi(
+        T = T,
+        n = n,
+        interaction_type = "Two_Photon",
+        k_vector = [k_raman / 2, k_raman / 2]
+    )
+    interferometer.noise = ["Laser Phase"]
+
+    return interferometer
+
+
+def laser_2_noise_of_two_photon_mzi(
+        laser_phases_2: list[float],
+        n: int,
+        T: Decimal,
+        initial_height: Decimal,
+        initial_velocity: Decimal,
+        lower_laser_height: Decimal = Decimal(-1),
+        baseline: Decimal = Decimal(12)
+    ) -> Decimal:
+
+    """ Laser phase noise of laser 2 (direct beam) in the two-photon MZI of two_photon_laser_noise_mzi in a homogeneous field with the finite speed of light.
+    Laser 1 is emitted at 0, T and 2 T, travels down to the mirror and up to the atom. Laser 2 is emitted 2 (z - z_mirror) / c later, with the height z of the atom at the interaction.
+    With LMT (n > 1), each pulse is split into n Bragg pulses, emitted at t + j delta (j = 0, ..., n - 1, delta = 1 us, see split_lmt_pulses).
+    The upper arm gets + 1 at j delta and - 1 at T + j delta, the lower arm + 1 at T + j delta and - 1 at 2 T + j delta. Each photon pair imprints p (phi_1 - phi_2), i.e. laser 2 enters with - p phi_2.
+    Each kick takes place at its interaction time, the emission time plus the travel time of laser 1, which depends on the height at the interaction (and on the earlier kicks).
+    phase_noise takes the time as a float, which resolves ~1e-22 s near the split pulses at a few us. There, the emission times of laser 2 have to be exact:
+    With the kicks at the pulse times, this helper deviates from numerical_phases by 2e-20 rad in test_two_photon_laser_phase_noise_emission_times_with_fsl, at the interaction times by 1e-37 rad.
+    Note (previous version): All n photon momenta of a pulse were imprinted in a single instant, and the kicks were taken at the pulse times instead of the interaction times.
+    This changed the emission times of laser 2 by ~3e-18 s, below the float resolution of the time near 1 s (2e-16 s). """
+    single_recoil_velocity = Decimal(scp.hbar / (87 * scp.proton_mass)) * k_raman
+    upper_laser_height = lower_laser_height + baseline
+    delta = Decimal(10) ** -6
+
+    """ Kicks of both arms: (emission time, photon momenta), in the order of the emission times. """
+    upper_kicks = list[tuple[Decimal, int]]()
+    lower_kicks = list[tuple[Decimal, int]]()
+    for j in range(n):
+        upper_kicks.append((j * delta, 1))
+        lower_kicks.append((T + j * delta, 1))
+
+    for j in range(n):
+        upper_kicks.append((T + j * delta, -1))
+        lower_kicks.append((2 * T + j * delta, -1))
+
+    def height(
+            kicks_done: list[tuple[Decimal, int]],
+            time: Decimal
+        ) -> Decimal:
+
+        """ Height of the arm at time, with the kicks (interaction time, photon momenta) before this time. """
+        arm_height = initial_height + initial_velocity * time - DEFAULT_G * time ** 2 / 2
+        for index in range(len(kicks_done)):
+            interaction_time = kicks_done[index][0]
+            momenta = kicks_done[index][1]
+            if interaction_time < time:
+                arm_height += momenta * single_recoil_velocity * (time - interaction_time)
+
+        return arm_height
+
+    def emission_times_laser_2(kicks: list[tuple[Decimal, int]]) -> list[Decimal]:
+
+        """ Emission time of laser 2 for each kick of one arm, t_2 = t_1 + 2 (z - z_mirror) / c with the height z of the arm at the interaction. """
+        kicks_done = list[tuple[Decimal, int]]()
+        emission_times = list[Decimal]()
+        for index in range(len(kicks)):
+            emission_time = kicks[index][0]
+            momenta = kicks[index][1]
+            travel_time = Decimal(0)
+            interaction_height = height(
+                kicks_done = kicks_done,
+                time = emission_time
+            )
+            for _ in range(5):
+                interaction_height = height(
+                    kicks_done = kicks_done,
+                    time = emission_time + travel_time
+                )
+                travel_time = (upper_laser_height - 2 * lower_laser_height + interaction_height) / c
+
+            kicks_done.append((emission_time + travel_time, momenta))
+            emission_times.append(emission_time + 2 * (interaction_height - lower_laser_height) / c)
+
+        return emission_times
+
+    def phi_2(time: Decimal) -> Decimal:
+        return phase_noise(
+            phase_noise_model_phases = laser_phases_2,
+            time = time
+        )
+
+    """ The phase is upper minus lower arm: laser 2 enters the upper arm with - p phi_2 and the lower arm with + p phi_2. """
+    noise = Decimal(0)
+    upper_emission_times = emission_times_laser_2(kicks = upper_kicks)
+    for index in range(len(upper_kicks)):
+        noise -= upper_kicks[index][1] * phi_2(time = upper_emission_times[index])
+
+    lower_emission_times = emission_times_laser_2(kicks = lower_kicks)
+    for index in range(len(lower_kicks)):
+        noise += lower_kicks[index][1] * phi_2(time = lower_emission_times[index])
+
+    return noise
+
+
+''' Two-photon pulses: absorption from laser 1 (retro-reflected beam) and stimulated emission into laser 2 (direct beam), both lasers with independent noise of the same PSD.
+Without the finite speed of light, both are taken at the pulse times: n ((phi_1 - phi_2)(0) - 2 (phi_1 - phi_2)(T) + (phi_1 - phi_2)(2T)). '''
+def test_two_photon_laser_phase_noise_of_both_lasers_without_fsl():
+    n = 3
+    T = Decimal(1)
+    laser_phases_1 = random_laser_phases(seed = 1)
+    laser_phases_2 = random_laser_phases(seed = 2)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    noisy_phase = total_phase(
+        interferometer = interferometer,
+        random_phases_laser_noise = laser_phases_1,
+        random_phases_laser_noise_2 = laser_phases_2
+    )
+    noise_free_phase = total_phase(interferometer = interferometer)
+    noise = noisy_phase - noise_free_phase
+
+    def difference(time: Decimal) -> Decimal:
+
+        """ phi_1(t) - phi_2(t) """
+        noise_laser_1 = phase_noise(
+            phase_noise_model_phases = laser_phases_1,
+            time = time
+        )
+        noise_laser_2 = phase_noise(
+            phase_noise_model_phases = laser_phases_2,
+            time = time
+        )
+        return noise_laser_1 - noise_laser_2
+
+    expected = n * (difference(time = Decimal(0)) - 2 * difference(time = T) + difference(time = 2 * T))
+
+    assert expected != 0
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' With the finite speed of light, laser 1 is still taken at the emission times 0, T and 2T, laser 2 is emitted 2 (z_atom - z_mirror) / c later (see laser_2_noise_of_two_photon_mzi).
+Changing only one of both noise realizations separates both contributions. With LMT (n = 3), each pulse is split into n Bragg pulses, emitted at t + j delta (j = 0, ..., n - 1, delta = 1 us). '''
+def test_two_photon_laser_phase_noise_emission_times_with_fsl():
+    n = 3
+    T = Decimal(1)
+    delta = Decimal(10) ** -6
+    phases_1 = random_laser_phases(seed = 1)
+    other_phases_1 = random_laser_phases(seed = 2)
+    phases_2 = random_laser_phases(seed = 3)
+    other_phases_2 = random_laser_phases(seed = 4)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    def noisy_phase(
+            laser_phases_1: list[float],
+            laser_phases_2: list[float]
+        ) -> Decimal:
+
+        return total_phase(
+            interferometer = interferometer,
+            random_phases_laser_noise = laser_phases_1,
+            random_phases_laser_noise_2 = laser_phases_2,
+            include_FSL_contribution = True,
+            include_Doppler_effect = True
+        )
+
+    def phi(
+            laser_phases: list[float],
+            time: Decimal
+        ) -> Decimal:
+
+        return phase_noise(
+            phase_noise_model_phases = laser_phases,
+            time = time
+        )
+
+    """ Only the realization of laser 1 changes: The noise of laser 2 cancels, laser 1 enters at the emission times t + j delta (t = 0, T, 2 T) with the weights 1, - 2 and 1. """
+    laser_1_part = noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noisy_phase(laser_phases_1 = other_phases_1, laser_phases_2 = phases_2)
+
+    weights = [1, -2, 1]
+    expected_laser_1_part = Decimal(0)
+    for j in range(n):
+        for index in range(len(weights)):
+            time = index * T + j * delta
+            expected_laser_1_part += weights[index] * (phi(laser_phases = phases_1, time = time) - phi(laser_phases = other_phases_1, time = time))
+
+    """ Only the realization of laser 2 changes: The noise of laser 1 cancels. """
+    laser_2_part = noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noisy_phase(laser_phases_1 = phases_1, laser_phases_2 = other_phases_2)
+
+    laser_2_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = Decimal(10)
+    )
+    other_laser_2_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = other_phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = Decimal(10)
+    )
+    expected_laser_2_part = laser_2_noise - other_laser_2_noise
+
+    assert expected_laser_1_part != 0
+    assert expected_laser_2_part != 0
+    assert abs(laser_1_part - expected_laser_1_part) < 10 ** -20
+    assert abs(laser_2_part - expected_laser_2_part) < 10 ** -20
+
+
+''' Both ensembles of a two-photon gradiometer see laser 1 at the same emission times, its noise cancels. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, i.e. at different times for
+both ensembles (2 Delta z / c = 33 ns for Delta z = 5 m), and its noise does not cancel. With the default white noise up to 100 Hz, it is about 5e-11 rad here. '''
+def test_laser_phase_noise_does_not_cancel_in_two_photon_gradiometer():
+    n = 3
+    T = Decimal(1)
+    height_delta = Decimal(5)
+    initial_velocity = Decimal(10)
+    phases_1 = random_laser_phases(seed = 1)
+    other_phases_1 = random_laser_phases(seed = 2)
+    phases_2 = random_laser_phases(seed = 3)
+    interferometer = two_photon_laser_noise_mzi(
+        T = T,
+        n = n
+    )
+
+    def gradiometer_phase(
+            laser_phases_1: list[float] | None,
+            laser_phases_2: list[float] | None
+        ) -> Decimal:
+
+        return numerical_same_interferometer_height_difference(
+            interferometer = interferometer,
+            height_delta = height_delta,
+            init_height = Decimal(0),
+            init_velocity = initial_velocity,
+            gravity_model = "homogeneous",
+            random_phases_laser_noise = laser_phases_1,
+            random_phases_laser_noise_2 = laser_phases_2
+        )
+
+    noise_free_phase = gradiometer_phase(
+        laser_phases_1 = None,
+        laser_phases_2 = None
+    )
+    noise = gradiometer_phase(laser_phases_1 = phases_1, laser_phases_2 = phases_2) - noise_free_phase
+    other_noise = gradiometer_phase(laser_phases_1 = other_phases_1, laser_phases_2 = phases_2) - noise_free_phase
+    laser_1_part = noise - other_noise
+
+    """ The gradiometer phase is the lower minus the upper ensemble. The noise of laser 1 is the same in both ensembles and cancels, only laser 2 remains. """
+    lower_ensemble_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = Decimal(0),
+        initial_velocity = initial_velocity
+    )
+    upper_ensemble_noise = laser_2_noise_of_two_photon_mzi(
+        laser_phases_2 = phases_2,
+        n = n,
+        T = T,
+        initial_height = height_delta,
+        initial_velocity = initial_velocity
+    )
+    expected = lower_ensemble_noise - upper_ensemble_noise
+
+    assert abs(laser_1_part) < 10 ** -20
+    assert abs(expected) > 10 ** -11
+    assert abs(noise - expected) < 10 ** -20
+
+
+''' Two-photon pulses with laser phase noise need the random phases of both lasers: The phases of laser 1 alone raise a ValueError. '''
+def test_two_photon_laser_phase_noise_needs_both_lasers():
+    with pytest.raises(ValueError, match = "random_phases_laser_noise_2"):
+        total_phase(
+            interferometer = two_photon_laser_noise_mzi(),
+            random_phases_laser_noise = random_laser_phases(seed = 1)
+        )
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -868,7 +1968,7 @@ After the last pulse, the arm that ends earlier is propagated by the difference.
 @pytest.mark.parametrize("interferometer", [
     mzi(T = 1, n = 1, interaction_type = "Single_Photon", clock = True),
     mzi(T = 1, n = 1, interaction_type = "Two_Photon", clock = True, k_vector = [k_clock / 2, k_clock / 2]),
-    swapped_mzi(T = 1),
+    swapped_mzi(T = 1, clock = True),
 ])
 def test_both_arms_last_equally_long(interferometer):
     phases = numerical_phases(interferometer = interferometer, initial_height = 0, initial_velocity = 10, include_internal_state_changes = True)
@@ -916,7 +2016,7 @@ def test_raises_if_atom_leaves_the_baseline(include_FSL: bool, initial_velocity:
 ''' After the last pulse, the atoms are propagated until the detection. They have to stay inside the baseline during this time as well. '''
 def test_raises_if_atom_leaves_the_baseline_before_the_detection() -> None:
     # Launched with 10 m/s, the atoms are at 0.4 m after the last pulse at 2 s, and fall below the lower laser at -1 m about 0.14 s later.
-    settings: dict[str, Any] = dict(interferometer = mzi(), initial_height = 0, initial_velocity = 10)
+    settings: dict[str, Any] = dict(interferometer = mzi(clock = True), initial_height = 0, initial_velocity = 10, include_internal_state_changes = True)
     numerical_phases(detection_time = Decimal("0.05"), **settings)
 
     with pytest.raises(ni.AtomOutsideBaselineError, match = "leaves the baseline"):
@@ -950,7 +2050,8 @@ of the Raman MZI changed by - k delta_z g^2 T^2 / c^2 (1.2e-7 rad for 7 m). '''
     lambda lower: mach_zehnder(T = 1, k_vector = k_clock, interaction_type = "Single_Photon", clock = True, direction = "Up", lower_laser_height = lower),
     lambda lower: mach_zehnder(T = 1, k_vector = k_clock, interaction_type = "Single_Photon", clock = True, direction = "Down", lower_laser_height = lower),
     lambda lower: create_MZI(time = Decimal("0.5"), diamonds = 2, N_LMT = 5, k_eff = k_clock, lower_laser_height = lower),
-], ids = ["two-photon", "single photon up", "single photon down", "multi-diamond LMT"])
+    lambda lower: create_MZI(time = Decimal("0.5"), diamonds = 2, N_LMT = 4, k_eff = k_clock, lower_laser_height = lower),
+], ids = ["two-photon", "single photon up", "single photon down", "multi-diamond LMT", "multi-diamond LMT, even N"])
 def test_kick_phase_does_not_depend_on_the_origin(geometry: Callable[[Decimal], Interferometer]) -> None:
     shift = Decimal(7)
     settings: dict[str, Any] = dict(initial_velocity = 10, include_FSL_contribution = True, include_Doppler_effect = True, include_internal_state_changes = True)
@@ -986,8 +2087,8 @@ def test_phase_precision_of_sums_and_differences() -> None:
 
 
 def test_num_phase_with_origin_returns_requested_contribution() -> None:
-    settings: dict[str, Any] = dict(interferometer = mzi(), init_height = 0, init_velocity = 10)
-    propagation, separation, kick, upper, lower = numerical_phases(interferometer = mzi(), initial_height = 0, initial_velocity = 10)
+    settings: dict[str, Any] = dict(interferometer = mzi(clock = True), init_height = 0, init_velocity = 10, include_internal_state_changes = True)
+    propagation, separation, kick, upper, lower = numerical_phases(interferometer = mzi(clock = True), initial_height = 0, initial_velocity = 10, include_internal_state_changes = True)
 
     assert num_phase_with_origin(phase_output = "Propagation", **settings) == propagation
     assert num_phase_with_origin(phase_output = "Separation", **settings) == separation
@@ -998,7 +2099,13 @@ def test_num_phase_with_origin_returns_requested_contribution() -> None:
 
 
 def test_differential_measurement_of_identical_interferometers_vanishes():
-    assert numerical_differential_interferometer(interferometer_1 = mzi(), interferometer_2 = mzi(), init_height = Decimal(0), init_velocity = Decimal(10)) == 0
+    assert numerical_differential_interferometer(
+        interferometer_1 = mzi(clock = True),
+        interferometer_2 = mzi(clock = True),
+        init_height = Decimal(0),
+        init_velocity = Decimal(10),
+        include_internal_state_changes = True
+    ) == 0
 
 
 ''' Each interferometer carries its own k-vector (e.g. two atomic species): The phases - k g T^2 and - 2 k g T^2 differ by k g T^2. '''
@@ -1106,18 +2213,40 @@ def fsl_phases(interferometer: Interferometer, **kwargs: Any) -> list:
 
 def test_single_photon_pulses_need_light_direction_with_fsl() -> None:
     interferometer = mzi(clock = True)
-    interferometer.single_photon_laser_direction = None
+    interferometer.pulses[1].direction = None
 
-    with pytest.raises(ValueError, match = "single_photon_laser_direction"):
+    with pytest.raises(ValueError, match = "pulse 1 has none"):
         fsl_phases(interferometer = interferometer)
 
     # Without the FSL, the light direction does not enter.
     assert fsl_phases(interferometer = interferometer, include_FSL_contribution = False)[0] is not None
 
 
-def test_single_photon_transitions_need_internal_states_with_fsl() -> None:
+''' Each photon of a single photon pulse changes the internal state, so the internal states are needed as soon as a single photon pulse transfers momentum.
+This includes the clock MZI with an even n, whose arms are in g between the pulses (but in e within the split pulses). '''
+@pytest.mark.parametrize("interferometer", [
+    mzi(clock = True),
+    mach_zehnder(T = 1, k_vector = k_clock, n = 2, interaction_type = "Single_Photon", clock = True),
+])
+def test_single_photon_transitions_need_internal_states_with_fsl(interferometer: Interferometer) -> None:
     with pytest.raises(ValueError, match = "include_internal_state_changes"):
-        fsl_phases(interferometer = mzi(clock = True), include_internal_state_changes = False)
+        fsl_phases(interferometer = interferometer, include_internal_state_changes = False)
+
+
+''' With the finite speed of light, each photon of a single photon pulse changes the internal state, also for one photon momentum per pulse: An arm that receives an odd number
+of photon momenta has to change its internal state, an arm that receives an even number has to keep it. Photon momenta without a change of the internal state are Bragg pulses.
+Without the finite speed of light, the photon momenta are imprinted in a single instant (k z), and the internal states are not checked.
+Note (previous version): Single photon pulses without a change of the internal state were accepted with the finite speed of light (as LMT pairs in a single instant). '''
+@pytest.mark.parametrize("interferometer, message", [
+    (mzi(), "receives 1 photon momenta and stays in g"),
+    (mzi(n = 3), "receives 3 photon momenta and stays in g"),
+    (mzi(n = 2, clock = True), "receives 2 photon momenta and goes from g to e"),
+])
+def test_single_photon_momenta_follow_the_internal_states_with_fsl(interferometer: Interferometer, message: str) -> None:
+    with pytest.raises(ValueError, match = message):
+        fsl_phases(interferometer = interferometer)
+
+    assert fsl_phases(interferometer = interferometer, include_FSL_contribution = False)[0] is not None
 
 
 def test_single_photon_state_change_needs_momentum_transfer() -> None:
@@ -1128,10 +2257,12 @@ def test_single_photon_state_change_needs_momentum_transfer() -> None:
         lower_momentum = [0, 0, 1, 0],
         upper_internal_state = ["g", "e", "g", "g"],
         lower_internal_state = ["g", "e", "e", "g"],
-        interaction_type = ["Single_Photon"] * 3,
-        detunings = [0, 0, 0],
-        k_vector = k_clock,
-        single_photon_laser_direction = ["Up"] * 3
+        pulses = light_pulses(
+            number = 3,
+            type = "Single_Photon",
+            k_vector = k_clock,
+            direction = "Up"
+        )
     )
 
     with pytest.raises(ValueError, match = "without momentum transfer"):
@@ -1174,11 +2305,37 @@ def test_gradiometer_measures_the_given_gradient() -> None:
     assert relative_deviation(value = differential_phase, reference = - k_clock * gradient * T ** 2 * delta_z) < 1e-2
 
 
-def test_two_photon_pulses_need_two_k_vectors() -> None:
+''' A LightPulse checks its k-vector at the construction (see tests/test_classes.py). numerical_phases checks it again, since it can be changed afterwards. '''
+def test_two_photon_pulses_need_two_k_vectors():
     interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
-    interferometer.k_vector = k_raman  # Changed after the construction, which validates it.
+    interferometer.pulses[1].k_vector = k_raman  # Changed after the construction, which validates it.
 
-    with pytest.raises(ValueError, match = "k_vector = \\[k_1, k_2\\]"):
+    with pytest.raises(ValueError, match = "Pulse 1 is a Bragg pulse and needs the k-vectors of both beams"):
+        total_phase(interferometer = interferometer)
+
+
+''' The momentum lists count photon momenta hbar k_eff, and numerical_phases uses one k-vector for all pulses: All pulses need the same effective k-vector,
+and all two-photon pulses the same beams [k_1, k_2], also if k_1 + k_2 agrees. '''
+def test_all_pulses_need_the_same_effective_k_vector():
+    interferometer = mzi(clock = True)
+    interferometer.pulses[2] = LightPulse(
+        type = "Single_Photon",
+        k_vector = 2 * k_clock,
+        direction = "Up"
+    )
+
+    with pytest.raises(ValueError, match = "All pulses need the same effective k-vector, but pulse 2"):
+        total_phase(interferometer = interferometer)
+
+
+def test_all_two_photon_pulses_need_the_same_beams():
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+    interferometer.pulses[1] = LightPulse(
+        type = "Bragg",
+        k_vector = [k_raman / 4, 3 * k_raman / 4]
+    )
+
+    with pytest.raises(ValueError, match = "All two-photon pulses need the same beams \\[k_1, k_2\\], but pulse 1"):
         total_phase(interferometer = interferometer)
 
 

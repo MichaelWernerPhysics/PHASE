@@ -25,7 +25,7 @@ with 45-digit `Decimal` precision and returns the propagation, separation and la
 
 ## What PHASE can do
 
-- **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, as instantaneous n-photon kicks) and relaunches.
+- **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, with the finite speed of light as one light pulse per photon momentum) and relaunches.
 - **Two-photon and single photon transitions:** Raman/Bragg pulses as well as clock transitions with internal states, including the mass defect of the excited state.
 - **Finite speed of light:** The photon travel time to each arm is resolved for every pulse, optionally with Doppler tuned lasers.
 - **Gravitational field:** Homogeneous or with a constant gradient, with g and the gravity gradient as parameters, plus additional global accelerations.
@@ -82,25 +82,25 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Gravity:** g > 0 points downwards. The model `"constant gradient"` uses g(z) = g - Γ z. The defaults are standard gravity, g = 9.80665 m/s², and the free-air gradient, Γ = 3.086e-6 1/s².
   Both can be passed to `numerical_phases` as `g` and `gravity_gradient`.
 - **Interferometer:** For P pulses, the momentum lists (in units of the photon momentum) and internal state lists of both arms have P + 1 entries (before, between and after the pulses),
-  `interaction_type` and `detunings` have P entries and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included.
-  `k_vector` has no default: the k-vector of the photon for single photon pulses (with the finite speed of light, k c has to equal `clock_frequency`), `[k_1, k_2]` for two-photon pulses.
+  `pulses` has one `LightPulse` per pulse (type `"Single_Photon"`, `"Bragg"` or `"Raman"`, k-vector, light direction, detuning and duration) and `time_intervals` has P - 1 entries. Single photon pulses need the light direction, `"Up"` or `"Down"`, if the finite speed of light is included, and each of their photons changes the internal state.
+  `k_vector` has no default: the k-vector of the photon for single photon pulses (with the finite speed of light, k c has to equal `clock_frequency`), `[k_1, k_2]` for Bragg and Raman pulses. All pulses need the same k_eff.
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
+- **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
+  two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
 - **Accuracy:** PHASE evaluates phases with 45 significant digits in each thread and leaves your `Decimal` precision unchanged.
   Use `localcontext(prec = 45)` for your own arithmetic on the results, as in the quickstart.
   The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
-  first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), so the trajectory error only enters to second order:
-  1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to about 1e-9 (relative), also for unequal pulse separations.
+  first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), but along these trajectories, so it inherits their first order error:
+  1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to a few 1e-9 (relative) or better, also for unequal pulse separations.
 
 ## Known limitations
 
 - **One dimension:** Atoms and light move along the vertical axis. Rotations (Sagnac and Coriolis terms), transverse motion and wavefront aberrations are not modeled.
 - **Instantaneous pulses:** Every laser pulse is a momentum kick at the moment the light reaches the atom. Finite pulse durations, Rabi dynamics, populations and contrast are not modeled, PHASE returns phases only.
-- **Momentum kick:** The kick velocity includes the first and second order Doppler shift and the mass defect of the excited state, but no higher order relativistic corrections.
+- **Momentum kick:** Single photon pulses transfer the momentum of the Doppler tuned light, with momentum conservation for the mass defect of the excited state. Two-photon kicks include the first and second order Doppler shift and the mass defect. Higher order relativistic corrections are not included.
 - **Mirror jitter** only enters two-photon pulses. For single photon pulses, it is ignored.
-- **Laser phase noise of two-photon pulses** is evaluated at one emission time per pulse, the one of the retro-reflected beam. The direct beam is emitted 2 (z_atom - z_mirror) / c later
-  and would pick up its own laser phase noise. This delay is neglected.
 
 Trajectories in three dimensions (with the Coriolis and Eötvös effect and wavefront aberrations) and finite pulse durations are planned, see the [roadmap](https://github.com/MichaelWernerPhysics/PHASE/wiki#roadmap).
 

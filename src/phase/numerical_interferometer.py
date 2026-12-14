@@ -1,4 +1,5 @@
 import functools
+import math
 import warnings
 from collections.abc import Callable
 from decimal import Decimal, localcontext
@@ -13,6 +14,7 @@ from phase.classes import (
     GravWave,
     GW_strain,
     Interferometer,
+    LightPulse,
     TestMass,
     zeroGW,
 )
@@ -302,34 +304,45 @@ def validate_single_photon_pulses_with_fsl(
     """ With the finite speed of light, the laser phase of a single photon transition only depends on the emission time of the pulse: Along the light ray, the atom sees s k (z - z_laser) - w t = - w t_emission (w = k c).
     The kick phase k z and the photon travel time cancel, and the signal comes from the different times both arms spend in the excited state (Graham et al. 2013, Hu et al. 2017).
 
-    LMT in a single instant: If an arm receives N > 1 photon momenta in one single photon pulse, only one photon belongs to the change of the internal state. The other N - 1 photon momenta are treated as LMT pairs of
-    counter-propagating photons (absorption from one laser, stimulated emission into the other one). The laser phase k z of these photons does not cancel, s.t. the interferometer measures N k g T^2 in total.
-    Without internal state change, all N photon momenta are treated like this.
+    Each photon of a single photon transition changes the internal state, by absorption (g -> e) or by stimulated emission (e -> g). An odd number of photon momenta therefore changes
+    the internal state of an arm, an even number keeps it. This holds for one photon momentum as well. Photon momenta without a change of the internal state are Bragg pulses.
+    LMT: numerical_phases splits a single photon pulse that gives an arm N > 1 photon momenta into one single photon pulse per photon (split_lmt_pulses), each of which changes the internal state.
+    Without the finite speed of light, the pulses are not split and these conditions are not needed: The N photon momenta are imprinted in a single instant, the one photon of an odd N
+    that changes the internal state and LMT pairs of counter-propagating photons (absorption from one laser, stimulated emission into the other one), whose laser phase k z remains.
+    Note (previous version): With the finite speed of light, LMT was imprinted in a single instant as well, with one photon for the change of the internal state and N - 1 LMT pairs.
+    Single photon pulses without a change of the internal state were allowed, all their photon momenta were LMT pairs.
 
     The following conditions are checked for every "Single_Photon" pulse:
-    1. The light direction of the pulse is known (single_photon_laser_direction of the interferometer).
+    1. The light direction of the pulse is known (direction of its LightPulse).
     2. An arm that changes its internal state receives momentum.
-    3. If any single photon pulse changes an internal state, include_internal_state_changes = True and the photon energy matches the internal energy, k_effective c = clock_frequency. """
+    3. An arm that receives an odd number of photon momenta changes its internal state, an arm that receives an even number keeps it.
+    4. If any single photon pulse transfers momentum, include_internal_state_changes = True and the photon energy matches the internal energy, k_effective c = clock_frequency. """
 
-    single_photon_pulses = [pulse for pulse, interaction in enumerate(interferometer.interaction_type) if interaction == "Single_Photon"]
-    if not single_photon_pulses:
+    single_photon_pulses = list[int]()
+    for index in range(len(interferometer.pulses)):
+        if interferometer.pulses[index].type == "Single_Photon":
+            single_photon_pulses.append(index)
+
+    if len(single_photon_pulses) == 0:
         return
 
     name = interferometer.name
-    directions = interferometer.single_photon_laser_direction
 
-    if directions is None:
-        raise ValueError(
-            f"Interferometer {name}: Single photon pulses with the finite speed of light need the light direction of each pulse. "
-            f"Set single_photon_laser_direction, e.g. [\"Up\"] * {len(interferometer.interaction_type)} if all pulses come from the lower laser."
-        )
+    for index in range(len(single_photon_pulses)):
+        if interferometer.pulses[single_photon_pulses[index]].direction is None:
+            raise ValueError(
+                "Interferometer " + name + ": Single photon pulses with the finite speed of light need the light direction of each pulse, but pulse "
+                + str(single_photon_pulses[index]) + " has none. Set the direction of its LightPulse: \"Up\" if the light comes from the lower laser, \"Down\" if it comes from the upper laser."
+            )
 
-    any_state_change = False
+    """ Each photon momentum of a single photon pulse belongs to a single photon transition, which changes the internal state. Hence the internal states are needed as soon as
+    any single photon pulse transfers momentum. """
+    any_momentum_transfer = False
     for pulse in single_photon_pulses:
         for arm, momentum, states in (("upper", interferometer.upper_momentum, interferometer.upper_internal_state), ("lower", interferometer.lower_momentum, interferometer.lower_internal_state)):
             momentum_transfer = momentum[pulse + 1] - momentum[pulse]
             state_change = states[pulse] != states[pulse + 1]
-            any_state_change = any_state_change or state_change
+            any_momentum_transfer = any_momentum_transfer or momentum_transfer != 0
 
             if state_change and momentum_transfer == 0:
                 raise ValueError(
@@ -337,7 +350,20 @@ def validate_single_photon_pulses_with_fsl(
                     "A single photon transition always transfers the photon momentum."
                 )
 
-    if not any_state_change:
+            if abs(momentum_transfer) % 2 == 1 and not state_change:
+                raise ValueError(
+                    "Interferometer " + name + ": In single photon pulse " + str(pulse) + ", the " + arm + " arm receives " + str(abs(momentum_transfer)) + " photon momenta and stays in "
+                    + states[pulse] + ". Each photon of a single photon transition changes the internal state, so an odd number changes it. "
+                    + "Photon momenta without a change of the internal state are Bragg pulses."
+                )
+
+            if momentum_transfer != 0 and abs(momentum_transfer) % 2 == 0 and state_change:
+                raise ValueError(
+                    "Interferometer " + name + ": In single photon pulse " + str(pulse) + ", the " + arm + " arm receives " + str(abs(momentum_transfer)) + " photon momenta and goes from "
+                    + states[pulse] + " to " + states[pulse + 1] + ". Each photon of a single photon transition changes the internal state, so an even number keeps it."
+                )
+
+    if not any_momentum_transfer:
         return
 
     if not include_internal_state_changes:
@@ -352,6 +378,318 @@ def validate_single_photon_pulses_with_fsl(
         raise ValueError(
             f"Interferometer {name}: The single photon frequency k_effective c = {photon_frequency:.6e} rad/s does not match clock_frequency = {clock_frequency:.6e} rad/s."
         )
+
+
+def split_lmt_pulses(
+    interferometer: Interferometer
+) -> tuple[Interferometer, list[Decimal]]:
+
+    """LMT as a sequence of light pulses: Splits every pulse that gives an arm more than one photon momentum into one pulse per photon momentum.
+    numerical_phases calls it with the finite speed of light, s.t. each photon is traced from its laser to the atoms. Without the finite speed of light, the photon momenta of a pulse
+    are imprinted in a single instant (see validate_single_photon_pulses_with_fsl).
+
+    The split pulses below are one choice of the order and the timing of the photons. Any other sequence (other light directions, delays or order of the arms) can be written out
+    instead, pulse by pulse with at most one photon momentum per arm and LightPulse. Such pulses are not split, and numerical_phases computes the sequence as given.
+
+    An arm that receives photon momenta in a pulse gets one per split pulse, in consecutive split pulses. If both arms receive different numbers of photon momenta, the arm with fewer
+    photon momenta takes part in the first of its split pulses only.
+
+    Single photon pulses: Each photon changes the internal state of the arm it kicks, g -> e by absorption (kick along the light) or e -> g by stimulated emission (kick against the light).
+    The light direction therefore alternates, starting with the direction of the pulse itself, and all photons kick the arm in the same direction. An odd number of photon momenta
+    changes the internal state of the arm, an even number keeps it. The first photon of an arm needs the light direction that fits its first transition. An arm whose first photon needs
+    the opposite direction of the pulse starts with the second split pulse. At least one arm has to start with the first one, i.e. the direction of the pulse is the light direction of its first photon.
+    Example: In the mirror pulse of a clock MZI with an even number n of photon momenta per pulse, both arms are in g and need opposite kicks. With light up, the lower arm takes
+    the split pulses 0 to n - 1 and the upper arm the split pulses 1 to n. The closing pulse kicks an arm in g against the kick of the first beam splitter, so its light starts in the
+    opposite direction (see mach_zehnder in geometries.py). The mirror pulse takes one split pulse more than the beam splitters, i.e. its photons are on average half an interval
+    (duration + baseline / c) later than in the middle between the beam splitters. To first order, this timing asymmetry changes the measured g by (v_0 + s v_rec / 2 - g T) (duration + baseline / c) / T^2,
+    with the launch velocity v_0, the light direction s of the first pulse and the recoil velocity v_rec of the n photon momenta (2e-8 of g for v_0 - g T = 0.2 m/s and T = 1 s).
+    A written out sequence whose mirror pulse starts half an interval earlier removes it (tests/test_numerical_interferometer.py).
+    Bragg pulses: n first-order Bragg pulses with the same beams (not one n-th order pulse). The internal state stays.
+    Raman pulses: Not supported yet. As the light direction of single photon pulses, the effective k-vector would have to alternate, i.e. the retro-reflected laser would change from pulse to pulse.
+
+    Timing: The first split pulse keeps the nominal time of the pulse. Each further one is emitted one duration of the LightPulse later, plus baseline / c if the light direction flips,
+    s.t. it reaches every atom after the previous one (light from one laser needs at most baseline / c to an atom between the lasers). Two-photon light travels from the upper laser to the mirror
+    and back up to the atom, at most 2 baseline / c, so the duration of a Bragg pulse has to be longer. The following time interval shrinks by the duration of the split sequence.
+    The light travel times change by h baseline / c with a gravitational wave, which we neglect for the timing.
+    Each split pulse has the type, k-vector, detuning and duration of the pulse. A relaunch acts on the last split pulse. Pulses with at most one photon momentum per arm stay as they are.
+
+    Args:
+        interferometer (Interferometer): Interferometer whose pulses may transfer several photon momenta to an arm (LMT).
+
+    Returns:
+        tuple[Interferometer, list[Decimal]]: The interferometer with the split pulses (the same object if no pulse is split) and, for each of its time intervals, the length of the
+            original interval it belongs to. numerical_phases scales the number of time steps of an interval with its share of the original interval.
+            The intervals within the split sequence of the last pulse belong to the last original interval.
+
+    Raises:
+        ValueError: If the photon momenta of a single photon pulse do not fit the internal states, no arm can start with the light direction of the pulse, the pulse is a Raman pulse,
+            the duration of a Bragg pulse is shorter than the light travel time or the split sequence does not fit into the following interval.
+    """
+
+    name = interferometer.name
+    number_of_pulses = len(interferometer.pulses)
+    arm_names = ["upper", "lower"]
+    momenta = [interferometer.upper_momentum, interferometer.lower_momentum]
+    internal_states = [interferometer.upper_internal_state, interferometer.lower_internal_state]
+    relaunches = [interferometer.upper_relaunches, interferometer.lower_relaunches]
+
+    """ First we count the photon momenta of each pulse: the largest number one arm receives (at least one). If no pulse gives an arm more than one photon momentum, nothing changes. """
+    number_of_photons = list[int]()
+    for pulse in range(number_of_pulses):
+        upper_photons = abs(momenta[0][pulse + 1] - momenta[0][pulse])
+        lower_photons = abs(momenta[1][pulse + 1] - momenta[1][pulse])
+        number_of_photons.append(max(upper_photons, lower_photons, 1))
+
+    if max(number_of_photons) == 1:
+        original_interval_lengths = list[Decimal]()
+        for index in range(len(interferometer.time_intervals)):
+            original_interval_lengths.append(Decimal(interferometer.time_intervals[index]))
+
+        return interferometer, original_interval_lengths
+
+    light_travel_time_baseline = Decimal(interferometer.baseline) / Decimal(c)
+
+    split_pulses = list[LightPulse]()
+    time_intervals = list[Decimal]()
+    original_interval_lengths = list[Decimal]()
+    split_momenta = [[momenta[0][0]], [momenta[1][0]]]
+    split_internal_states = [[internal_states[0][0]], [internal_states[1][0]]]
+    split_relaunches = [list[int | float | Decimal](), list[int | float | Decimal]()]
+
+    for pulse in range(number_of_pulses):
+        light_pulse = interferometer.pulses[pulse]
+        photons = [momenta[0][pulse + 1] - momenta[0][pulse], momenta[1][pulse + 1] - momenta[1][pulse]]
+
+        if number_of_photons[pulse] > 1:
+            if light_pulse.type == "Raman":
+                raise ValueError(
+                    "Interferometer " + name + ": Pulse " + str(pulse) + " is a Raman pulse with " + str(number_of_photons[pulse]) + " photon momenta. With the finite speed of light, "
+                    + "LMT pulses are split into one pulse per photon momentum, which is not supported yet for Raman pulses."
+                )
+
+            if light_pulse.type == "Single_Photon" and light_pulse.direction is None:
+                raise ValueError(
+                    "Interferometer " + name + ": Pulse " + str(pulse) + " is split into one single photon pulse per photon momentum (LMT) and needs a light direction. "
+                    + "Set the direction of its LightPulse."
+                )
+
+            if light_pulse.type == "Bragg" and Decimal(light_pulse.duration) <= 2 * light_travel_time_baseline:
+                raise ValueError(
+                    "Interferometer " + name + ": Pulse " + str(pulse) + " is split into " + str(number_of_photons[pulse]) + " Bragg pulses, emitted one duration ("
+                    + str(light_pulse.duration) + " s) apart. The light of a Bragg pulse needs up to 2 baseline / c = " + str(2 * light_travel_time_baseline)
+                    + " s to the atoms, so the duration has to be longer. Increase the duration of the LightPulse."
+                )
+
+        """ Each photon of a split single photon pulse changes the internal state of the arm it kicks. We check that the photon momenta end in the internal state of the interferometer
+        and find the first split pulse of each arm: The first photon needs the light direction of its first transition, absorption (g -> e) kicks along the light and stimulated emission
+        (e -> g) against it. An arm whose first photon needs the opposite direction of the pulse starts with the second split pulse (index 1). """
+        first_split_pulse = [0, 0]
+        state_change_per_photon = light_pulse.type == "Single_Photon" and number_of_photons[pulse] > 1
+
+        if state_change_per_photon:
+            if str(light_pulse.direction).lower() == "up":
+                pulse_direction = 1
+
+            else:
+                pulse_direction = -1
+
+            starting_arms = 0
+            for arm in range(len(arm_names)):
+                if photons[arm] == 0:
+                    continue
+
+                state_before = internal_states[arm][pulse]
+                state_after = internal_states[arm][pulse + 1]
+
+                if abs(photons[arm]) % 2 == 1 and state_before == state_after:
+                    raise ValueError(
+                        "Interferometer " + name + ": Pulse " + str(pulse) + " gives the " + arm_names[arm] + " arm " + str(abs(photons[arm])) + " photon momenta in single photon transitions. "
+                        + "With the finite speed of light, each photon changes the internal state, so an odd number changes it, but the " + arm_names[arm] + " arm stays in " + state_before + "."
+                    )
+
+                if abs(photons[arm]) % 2 == 0 and state_before != state_after:
+                    raise ValueError(
+                        "Interferometer " + name + ": Pulse " + str(pulse) + " gives the " + arm_names[arm] + " arm " + str(abs(photons[arm])) + " photon momenta in single photon transitions. "
+                        + "With the finite speed of light, each photon changes the internal state, so an even number keeps it, but the " + arm_names[arm] + " arm goes from "
+                        + state_before + " to " + state_after + "."
+                    )
+
+                if photons[arm] > 0:
+                    kick = 1
+
+                else:
+                    kick = -1
+
+                if state_before == "g":
+                    required_direction = kick
+
+                else:
+                    required_direction = - kick
+
+                if required_direction == pulse_direction:
+                    starting_arms += 1
+
+                else:
+                    first_split_pulse[arm] = 1
+
+            if starting_arms == 0:
+                if pulse_direction == 1:
+                    required_direction_name = "Down"
+
+                else:
+                    required_direction_name = "Up"
+
+                raise ValueError(
+                    "Interferometer " + name + ": Pulse " + str(pulse) + " is split into single photon pulses with alternating light directions, starting with "
+                    + str(light_pulse.direction) + ", but the first photon of each arm needs light travelling " + required_direction_name.lower()
+                    + ". The direction of the pulse is the light direction of its first photon, set the direction of its LightPulse to \"" + required_direction_name + "\"."
+                )
+
+        """ Number of split pulses: An arm that receives momentum takes one split pulse per photon momentum, from its first split pulse on. A pulse with at most one photon momentum per arm
+        stays one pulse. """
+        number_of_split_pulses = 1
+        if number_of_photons[pulse] > 1:
+            for arm in range(len(arm_names)):
+                if photons[arm] != 0:
+                    number_of_split_pulses = max(number_of_split_pulses, first_split_pulse[arm] + abs(photons[arm]))
+
+        """ Light direction of each split pulse: +1 = up, -1 = down, 0 for two-photon pulses. The light of single photon pulses alternates, starting with the direction of the pulse. """
+        split_directions = list[int]()
+        for split_pulse in range(number_of_split_pulses):
+            if light_pulse.type == "Single_Photon" and light_pulse.direction is not None:
+                if light_pulse.direction.lower() == "up":
+                    split_directions.append((-1) ** split_pulse)
+
+                else:
+                    split_directions.append(- (-1) ** split_pulse)
+
+            else:
+                split_directions.append(0)
+
+        """ Now we append the split pulses. An arm that receives momentum in this pulse gets one photon momentum per split pulse, from its first split pulse on. """
+        for split_pulse in range(number_of_split_pulses):
+            if number_of_split_pulses == 1:
+                split_momenta[0].append(momenta[0][pulse + 1])
+                split_momenta[1].append(momenta[1][pulse + 1])
+                split_internal_states[0].append(internal_states[0][pulse + 1])
+                split_internal_states[1].append(internal_states[1][pulse + 1])
+                split_pulses.append(light_pulse)
+
+            else:
+                for arm in range(len(arm_names)):
+                    addressed = False
+                    if photons[arm] != 0 and split_pulse >= first_split_pulse[arm] and split_pulse < first_split_pulse[arm] + abs(photons[arm]):
+                        addressed = True
+
+                    if addressed and photons[arm] > 0:
+                        split_momenta[arm].append(split_momenta[arm][-1] + 1)
+
+                    elif addressed:
+                        split_momenta[arm].append(split_momenta[arm][-1] - 1)
+
+                    else:
+                        split_momenta[arm].append(split_momenta[arm][-1])
+
+                    if state_change_per_photon and addressed:
+                        if split_internal_states[arm][-1] == "g":
+                            split_internal_states[arm].append("e")
+
+                        else:
+                            split_internal_states[arm].append("g")
+
+                    else:
+                        split_internal_states[arm].append(split_internal_states[arm][-1])
+
+                if split_directions[split_pulse] == 1:
+                    split_direction: str | None = "Up"
+
+                elif split_directions[split_pulse] == -1:
+                    split_direction = "Down"
+
+                else:
+                    split_direction = None
+
+                split_pulses.append(
+                    LightPulse(
+                        type = light_pulse.type,
+                        k_vector = light_pulse.k_vector,
+                        direction = split_direction,
+                        detuning = light_pulse.detuning,
+                        duration = light_pulse.duration
+                    )
+                )
+
+            """ The relaunch of the pulse acts on its last split pulse. The relaunch lists may end before the last pulse. """
+            for arm in range(len(arm_names)):
+                arm_relaunches = relaunches[arm]
+                if split_pulse == number_of_split_pulses - 1 and arm_relaunches is not None and pulse < len(arm_relaunches):
+                    split_relaunches[arm].append(arm_relaunches[pulse])
+
+                else:
+                    split_relaunches[arm].append(0)
+
+        """ Time intervals: within the split sequence one duration (plus baseline / c if the light direction flips), then the rest of the original interval until the next pulse. """
+        if pulse < number_of_pulses - 1:
+            original_interval_length = Decimal(interferometer.time_intervals[pulse])
+
+        elif number_of_pulses > 1:
+            original_interval_length = Decimal(interferometer.time_intervals[-1])
+
+        else:
+            original_interval_length = Decimal(light_pulse.duration) + light_travel_time_baseline
+
+        sequence_duration = Decimal(0)
+        for split_pulse in range(number_of_split_pulses - 1):
+            interval = Decimal(light_pulse.duration)
+            if split_directions[split_pulse] != split_directions[split_pulse + 1]:
+                interval += light_travel_time_baseline
+
+            time_intervals.append(interval)
+            original_interval_lengths.append(original_interval_length)
+            sequence_duration += interval
+
+        if pulse < number_of_pulses - 1:
+            remaining_interval = original_interval_length - sequence_duration
+            if remaining_interval <= 0:
+                raise ValueError(
+                    "Interferometer " + name + ": The " + str(number_of_split_pulses) + " split pulses of pulse " + str(pulse) + " (LMT) take " + str(sequence_duration)
+                    + " s, but the interval to the next pulse is only " + str(original_interval_length) + " s."
+                )
+
+            time_intervals.append(remaining_interval)
+            original_interval_lengths.append(original_interval_length)
+
+    """ Relaunch lists only if the interferometer has them. """
+    if relaunches[0] is None:
+        upper_relaunches = None
+
+    else:
+        upper_relaunches = split_relaunches[0]
+
+    if relaunches[1] is None:
+        lower_relaunches = None
+
+    else:
+        lower_relaunches = split_relaunches[1]
+
+    split_interferometer = Interferometer(
+        name = name,
+        time_intervals = time_intervals,
+        upper_momentum = split_momenta[0],
+        lower_momentum = split_momenta[1],
+        upper_internal_state = split_internal_states[0],
+        lower_internal_state = split_internal_states[1],
+        pulses = split_pulses,
+        nucleon_number = interferometer.nucleon_number,
+        noise = interferometer.noise,
+        clock_frequency = interferometer.clock_frequency,
+        lower_laser_height = interferometer.lower_laser_height,
+        baseline = interferometer.baseline,
+        upper_relaunches = upper_relaunches,
+        lower_relaunches = lower_relaunches
+    )
+
+    return split_interferometer, original_interval_lengths
 
 
 # Function that calculates the numerical phase shift of an interferometer, given the initial conditions and the interferometer object and some numerical values for the calculation.
@@ -375,8 +713,11 @@ def numerical_phases(
     # Time offset to let the AIF sequence not start at t=0, but at any other desired time, e.g. for time dependent signals such as gravitational waves or tides.
     absolute_time_offset: Decimal | float | int = Decimal(0),
     # Random phases of the laser phase noise, one per line of the laser phase noise model (see laser_phase_noise_model). Only used if "Laser Phase" is in the noise list of the interferometer.
-    # If None, the laser has no phase noise.
+    # If None, the laser has no phase noise. For two-photon pulses, these are the random phases of laser 1 (the retro-reflected beam).
     random_phases_laser_noise: list | None = None,
+    # Two-photon pulses: random phases of laser 2 (the direct beam), one per line of the same laser phase noise model. Both lasers are independent and follow the same PSD.
+    # Needed for two-photon pulses with laser phase noise, if random_phases_laser_noise is given. Not used for single photon pulses.
+    random_phases_laser_noise_2: list | None = None,
     # Random phases of the mirror jitter (vibrations of the retro-reflection mirror), one per line of the vibration spectrum (see gravitational_model). Only used if "Mirror Jitter" is in the noise list.
     # If None, the mirror does not move.
     random_phases_mirror_jitter: list | None = None,
@@ -415,8 +756,6 @@ def numerical_phases(
     initial_height = Decimal(initial_height)
     initial_velocity = Decimal(initial_velocity)
 
-    interval_length_num = [Decimal(item) for item in interferometer.time_intervals]
-
     # Laser geometry of the interferometer: the lower laser (or retro-reflection mirror) and the upper laser one baseline above it.
     lower_laser_height = Decimal(interferometer.lower_laser_height)
     upper_laser_height = interferometer.upper_laser_height
@@ -431,49 +770,109 @@ def numerical_phases(
     if trajectory_gravity_model is None:
         trajectory_gravity_model = gravity_model
 
-    """ Number of time segments for each path of free propagation (argument time_discretization).
-    Example: T = 1s, then each time step in the free propagation is 1ms, if time_discretization = 1000.
-    The trajectories are exact in a homogeneous field and first order in the time step otherwise (with a gradient or test masses). The propagation phase integrates the Lagrangian
-    along each step (see action_per_mass): By the principle of stationary action, the error of the trajectories only enters to second order. 1000 steps resolve the gravity gradient term
-    to ~1e-9 and the signal of a test mass to ~1e-9 (relative). """
+    """ Effective k-vector of the pulses: k for single photon pulses, k_eff = k_1 + k_2 for two-photon pulses (counter-propagating beams, k_1 retro-reflected, k_2 direct).
+    The momentum lists count photon momenta hbar k_eff, and the code below uses one k-vector for all pulses. Hence all pulses need the same effective k-vector,
+    and all two-photon pulses the same beams [k_1, k_2]. Different k-vectors per pulse (e.g. a Bloch lattice at another wavelength) are not supported yet.
+    Note (previous version): The Interferometer had one k_vector for all pulses. """
+    k_effective = interferometer.pulses[0].effective_k_vector()
+    two_photon_beams_found = False
+    for index in range(len(interferometer.pulses)):
+        light_pulse = interferometer.pulses[index]
+        if light_pulse.effective_k_vector() != k_effective:
+            raise ValueError(
+                "All pulses need the same effective k-vector, but pulse " + str(index) + " has " + str(light_pulse.effective_k_vector()) + " 1/m and pulse 0 has "
+                + str(k_effective) + " 1/m. Different k-vectors per pulse are not supported yet."
+            )
 
-    """ Extract the effective k-vector for the two cases of a single photon, or a two-photon process."""
-    k_vectors = interferometer.k_vector
-    if isinstance(k_vectors, list):
-        k_vector_1 = Decimal(k_vectors[0])
-        k_vector_2 = Decimal(k_vectors[1])
-        k_effective = k_vector_1 + k_vector_2
-    else:
-        k_effective = Decimal(k_vectors)
+        if isinstance(light_pulse.k_vector, list):
+            if not two_photon_beams_found:
+                k_vector_1 = Decimal(light_pulse.k_vector[0])
+                k_vector_2 = Decimal(light_pulse.k_vector[1])
+                two_photon_beams_found = True
 
-    if "Two_Photon" in interferometer.interaction_type and not isinstance(k_vectors, list):
-        raise ValueError("Two-photon pulses need the k-vectors of both beams in the Interferometer, k_vector = [k_1, k_2] with k_eff = k_1 + k_2.")
+            elif Decimal(light_pulse.k_vector[0]) != k_vector_1 or Decimal(light_pulse.k_vector[1]) != k_vector_2:
+                raise ValueError(
+                    "All two-photon pulses need the same beams [k_1, k_2], but pulse " + str(index) + " has [" + str(light_pulse.k_vector[0]) + ", " + str(light_pulse.k_vector[1])
+                    + "] 1/m and the first two-photon pulse [" + str(k_vector_1) + ", " + str(k_vector_2) + "] 1/m. Different k-vectors per pulse are not supported yet."
+                )
 
-    """ Extracting local variables out of the interferometer object. """
-    momentum_quanta_upper_path = interferometer.upper_momentum
-    momentum_quanta_lower_path = interferometer.lower_momentum
-    internal_state_upper_path = interferometer.upper_internal_state
-    internal_state_lower_path = interferometer.lower_internal_state
-    pulse_detunings = interferometer.detunings
-    interaction_type = interferometer.interaction_type
-    nucleon_number = interferometer.nucleon_number
-    noise_list = interferometer.noise
-    clock_freq = interferometer.clock_frequency
-    upper_relaunches = interferometer.upper_relaunches
-    lower_relaunches = interferometer.lower_relaunches
+        elif light_pulse.number_of_photons() == 2:
+            """ LightPulse checks this at the construction. Here we catch a k_vector that was changed afterwards. """
+            raise ValueError(
+                "Pulse " + str(index) + " is a " + light_pulse.type + " pulse and needs the k-vectors of both beams, k_vector = [k_1, k_2] with k_eff = k_1 + k_2 (given: "
+                + str(light_pulse.k_vector) + ")."
+            )
 
-    """ Propagation direction of the light ("up" or "down") for each single photon pulse, None for two-photon pulses. """
-    if interferometer.single_photon_laser_direction is None:
-        laser_direction: list[str | None] = [None] * len(interaction_type)
-    else:
-        laser_direction = [direction.lower() if isinstance(direction, str) else None for direction in interferometer.single_photon_laser_direction]
-
+    """ LMT as a sequence of light pulses: With the finite speed of light, every pulse that gives an arm more than one photon momentum is split into one pulse per photon momentum
+    (see split_lmt_pulses), s.t. each photon is traced from its laser to the atoms. Without the finite speed of light, the photon momenta of a pulse are imprinted in a single instant.
+    We validate the single photon pulses before, s.t. the error messages refer to the pulses of the given interferometer. From here on, interferometer has the split pulses.
+    Note (previous version): With the finite speed of light, LMT was imprinted in a single instant as well. Of the N photon momenta of a single photon pulse, only the one that changes
+    the internal state carried the light travel time, the other N - 1 were LMT pairs. The gravitational wave response of the single photon gradiometer was therefore only 1 / N of the analytical one. """
     if include_FSL_contribution:
         validate_single_photon_pulses_with_fsl(
             interferometer = interferometer,
             k_effective = k_effective,
             include_internal_state_changes = include_internal_state_changes
         )
+
+        interferometer, original_interval_lengths = split_lmt_pulses(interferometer = interferometer)
+
+    else:
+        original_interval_lengths = list[Decimal]()
+        for index in range(len(interferometer.time_intervals)):
+            original_interval_lengths.append(Decimal(interferometer.time_intervals[index]))
+
+    # Lengths of the free propagation intervals between the pulses (P - 1 intervals for P pulses).
+    interval_length_num = [Decimal(item) for item in interferometer.time_intervals]
+
+    """ Number of time segments for each path of free propagation (argument time_discretization).
+    Example: T = 1s, then each time step in the free propagation is 1ms, if time_discretization = 1000.
+    The trajectories are exact in a homogeneous field and first order in the time step otherwise (with a gradient or test masses). The propagation phase integrates the Lagrangian
+    along each step (see action_per_mass), but along these trajectories, so it inherits their first order error. The error is small: 1000 steps resolve the gravity gradient term
+    to ~2e-9 and the signal of a test mass to ~1e-9 (relative).
+    Each interval of the given interferometer has time_discretization steps. An interval of a split LMT sequence gets its share of the steps of the original interval it belongs to,
+    at least one: The 1 us between two split pulses get one step, the rest of a 1 s interval keeps its 1000 steps. Each step is then about as long as without the split pulses. """
+    steps_per_interval = list[int]()
+    for index in range(len(interval_length_num)):
+        if interval_length_num[index] == original_interval_lengths[index]:
+            steps_per_interval.append(time_discretization)
+
+        else:
+            steps_per_interval.append(max(1, math.ceil(time_discretization * interval_length_num[index] / original_interval_lengths[index])))
+
+    """ Extracting local variables out of the interferometer object. """
+    momentum_quanta_upper_path = interferometer.upper_momentum
+    momentum_quanta_lower_path = interferometer.lower_momentum
+    internal_state_upper_path = interferometer.upper_internal_state
+    internal_state_lower_path = interferometer.lower_internal_state
+    nucleon_number = interferometer.nucleon_number
+    noise_list = interferometer.noise
+    clock_freq = interferometer.clock_frequency
+    upper_relaunches = interferometer.upper_relaunches
+    lower_relaunches = interferometer.lower_relaunches
+
+    """ Local copies of the properties of the light pulses, one entry per pulse:
+    the detuning, the light geometry of the pulse ("Single_Photon", or "Two_Photon" for Bragg and Raman pulses: laser 1 retro-reflected by the mirror, laser 2 the direct beam)
+    and the propagation direction of the light ("up" or "down") of single photon pulses (None for two-photon pulses and for single photon pulses without direction).
+    Note (previous version): The Interferometer held these lists itself (detunings, interaction_type, single_photon_laser_direction). """
+    pulse_detunings = list[int | float | Decimal]()
+    interaction_type = list[str]()
+    laser_direction = list[str | None]()
+    for index in range(len(interferometer.pulses)):
+        light_pulse = interferometer.pulses[index]
+        pulse_detunings.append(light_pulse.detuning)
+
+        if light_pulse.number_of_photons() == 2:
+            interaction_type.append("Two_Photon")
+
+        else:
+            interaction_type.append("Single_Photon")
+
+        if light_pulse.direction is None:
+            laser_direction.append(None)
+
+        else:
+            laser_direction.append(light_pulse.direction.lower())
 
     hbar = spc.hbar  # Planck's constant over 2 pi in SI units.
     hbar_over_m = Decimal(hbar / (nucleon_number * spc.proton_mass))  # hbar/m in SI units for the atomic species of interest, given the nucleon number.
@@ -499,10 +898,19 @@ def numerical_phases(
         if "Laser Phase" in noise_list:
             laser_phase_noise_bool = True
 
+    """ Two-photon pulses absorb from laser 1 and emit into laser 2, two independent lasers (see laser_phase_noise_kick). With laser phase noise, both lasers need their random phases.
+    Note (previous version): Two-photon pulses took the noise of a single laser (random_phases_laser_noise) at the emission time of laser 1. """
+    if laser_phase_noise_bool and "Two_Photon" in interaction_type and random_phases_laser_noise is not None and random_phases_laser_noise_2 is None:
+        raise ValueError(
+            "Interferometer " + interferometer.name + ": Two-photon pulses with laser phase noise need the random phases of both lasers "
+            + "(random_phases_laser_noise and random_phases_laser_noise_2)."
+        )
+
     """ The random phases belong to the lines of the noise models: one phase per line, see set_white_phase_noise and set_white_mirror_jitter.
     The number of lines is read from the modules at every call, since the setters replace the lists. Random phases of a noise source that is not in the noise list are ignored. """
     random_noise_phases = (
         ("Laser Phase", "random_phases_laser_noise", random_phases_laser_noise, laser_phase_noise_bool, len(laser_phase_noise_model.frequencies_and_noise), "set_white_phase_noise"),
+        ("Laser Phase", "random_phases_laser_noise_2", random_phases_laser_noise_2, laser_phase_noise_bool, len(laser_phase_noise_model.frequencies_and_noise), "set_white_phase_noise"),
         ("Mirror Jitter", "random_phases_mirror_jitter", random_phases_mirror_jitter, mirror_jitter_bool, len(gravitational_model.frequencies_and_amplitudes), "set_white_mirror_jitter"),
     )
     for noise_source, argument, random_phases, noise_included, number_of_lines, setter in random_noise_phases:
@@ -569,11 +977,58 @@ def numerical_phases(
     """ Laser detuning:
     Note that we have included the pulse detunings into the trans_momentum lists above. The detunings are therefore included via the momentum transfer via these lists.  """
 
+    """ One laser frequency per pulse.
+    A pulse is emitted by one laser with one frequency, which all arms and both ensembles of a gradiometer share. With the Doppler effect, the laser frequency of pulse i is tuned to the
+    reference velocity v_i = v_0 - g t_i of the launched atoms at the nominal pulse time t_i (time_intervals from the start of the sequence), in the homogeneous field g (plus add_gravity),
+    without the recoils and plus the relaunches of the earlier pulses (mean of both arms). Between consecutive pulses, v_i changes by g T, i.e. the frequency by k g T (chirp).
+    v_i only depends on the launch velocity and the pulse times, not on the launch height, s.t. both ensembles of a gradiometer get the same frequency. The Doppler parameter of pulse i is v_i / c,
+    see doppler_and_mass_corrected_kick_velocity, single_photon_temporal_kick_phase and the temporal kick phase of two-photon pulses. Without the Doppler effect, v_i = 0.
+    Note (previous version): The laser was tuned to the velocity of each arm at its own interaction, i.e. each arm and each ensemble had its own laser frequency for the same pulse.
+    In a single photon gradiometer with the finite speed of light, this gave a spurious phase of 2 Q k L g^2 T^2 / c^2. """
+    reference_g = model_g(
+        h = Decimal(0),
+        model = "homogeneous",
+        absolute_time = Decimal(0),
+        additional_global_acceleration = add_acceleration,
+        g = g
+    )
+
+    reference_velocity_pulse = list[Decimal]()
+    relaunch_velocity = Decimal(0)
+    nominal_pulse_time = Decimal(0)
+    for index in range(len(interaction_type)):
+        if index > 0:
+            """ Relaunch at the previous pulse, mean of both arms. The relaunch at the last pulse is never needed (the relaunch lists may end before it). """
+            relaunch_sum = Decimal(0)
+            if upper_relaunches is not None:
+                relaunch_sum += Decimal(upper_relaunches[index - 1])
+
+            if lower_relaunches is not None:
+                relaunch_sum += Decimal(lower_relaunches[index - 1])
+
+            relaunch_velocity += relaunch_sum / 2
+
+            """ Nominal time of this pulse: the sum of the time intervals before it. """
+            nominal_pulse_time += interval_length_num[index - 1]
+
+        reference_velocity = initial_velocity - reference_g * nominal_pulse_time + relaunch_velocity
+
+        if include_Doppler_effect:
+            reference_velocity_pulse.append(reference_velocity)
+
+        else:
+            reference_velocity_pulse.append(Decimal(0))
+
+    doppler_shift_pulse = list[Decimal]()
+    for index in range(len(reference_velocity_pulse)):
+        doppler_shift_pulse.append(reference_velocity_pulse[index] / c)
+
     """ Intermediate function to numerically calculate the velocity kick due to the photon momentum transfer.
-    Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included. """
+    Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included.
+    Used for the spatial kick phase of two-photon pulses, single photon pulses use single_photon_spatial_kick_phase and single_photon_kick_velocity. """
 
     def doppler_and_mass_corrected_kick_velocity(
-        vel: Decimal,  # Atomic velocity right before the interaction.
+        vel: Decimal,  # Velocity the laser frequency of the pulse is tuned to (reference_velocity_pulse), the same for both arms and both ensembles.
         internal_state: str,  # Internal state of the atom before the interaction to know its mass for the kick velocity.
     ) -> Decimal:
 
@@ -594,6 +1049,71 @@ def numerical_phases(
         """ +1 for light travelling up, -1 for light travelling down. Two-photon pulses and single photon pulses without direction (only allowed without the finite speed of light) count as +1. """
         return -1 if interaction_type[pulse] == "Single_Photon" and laser_direction[pulse] == "down" else 1
 
+    def mirror_reflection_time(emission_time: Decimal) -> Decimal:
+
+        """ Time at which laser 1 of a two-photon pulse, emitted by the upper laser at emission_time, is reflected at the retro-reflection mirror. The mirror displacement enters at this time.
+        It is the same for both arms and for all ensembles driven by the pulse, s.t. a common mirror displacement cancels in a gradiometer (up to the different k-vectors of the arms).
+        With the interaction time instead, it would differ by the travel time of the light between the atoms (Delta z / c). The GW strain of the baseline is neglected here.
+        Note (previous version): The mirror displacement was taken at the interaction time of each arm. """
+        if include_FSL_contribution:
+            return emission_time + (upper_laser_height - lower_laser_height) / c
+
+        else:
+            return emission_time
+
+    def emission_time_of_laser_2(
+        emission_time: Decimal,  # Emission time of the pulse (laser 1).
+        travel_time_laser_1: Decimal,  # Photon travel time of laser 1 from the emission via the mirror to the interaction. Zero without the finite speed of light.
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Emission time of laser 2 (direct beam from the upper laser) of a two-photon pulse: later than laser 1, s.t. both meet at the atom (as in the temporal kick phase),
+        t_2 = t_1 + 2 (z_atom - z_mirror) / c. It depends on the height of the atom. The GW strain of the laser height is neglected here. """
+        if include_FSL_contribution:
+            return emission_time + travel_time_laser_1 - (upper_laser_height - interaction_height) / c
+
+        else:
+            return emission_time
+
+    def laser_phase_noise_kick(
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        momentum_transfer: Decimal,  # Momentum transfer of the pulse to the arm in units of hbar k_eff.
+        emission_time: Decimal,  # Emission time of the pulse (laser 1 for two-photon pulses).
+        travel_time_laser_1: Decimal,  # Photon travel time from the emission to the interaction (two-photon pulses: laser 1 via the mirror). Zero without the finite speed of light.
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Laser phase noise imprinted on one arm by a pulse. The light carries the laser phase of its emission time.
+        Single photon pulses: s p phi_1(t_emission) with the light direction s, see direction_sign.
+        Two-photon pulses: Absorption from laser 1 (retro-reflected beam) and stimulated emission into laser 2 (direct beam), i.e. p (phi_1(t_1) - phi_2(t_2)) with independent noise of both lasers.
+        Laser 1 is emitted at the emission time of the pulse, laser 2 at emission_time_of_laser_2. This time depends on the height of the atom, hence the noise of laser 2 does not cancel
+        in a two-photon gradiometer.
+        Note (previous version): Two-photon pulses imprinted p phi(t_1) of a single laser at the emission time of laser 1, the later emission of laser 2 was neglected.
+        NOTE: Without the finite speed of light, the LMT pairs of a single photon pulse imprint s p_pair phi(t_emission) as well, as if all photon momenta came from the laser of the pulse.
+        With one phase noise for both lasers, a pair (absorption from one laser, stimulated emission into the other one) would imprint none, as the split pulses with the finite speed of light
+        do up to their time differences. The closing pulse of an MZI with an even number of photon momenta comes from the other laser (see mach_zehnder), s.t. its noise enters with the
+        opposite sign without the finite speed of light. """
+        noise_laser_1 = phase_noise(
+            phase_noise_model_phases = random_phases_laser_noise,
+            time = emission_time
+        )
+
+        if interaction_type[pulse] == "Two_Photon":
+            emission_time_laser_2 = emission_time_of_laser_2(
+                emission_time = emission_time,
+                travel_time_laser_1 = travel_time_laser_1,
+                interaction_height = interaction_height
+            )
+            noise_laser_2 = phase_noise(
+                phase_noise_model_phases = random_phases_laser_noise_2,
+                time = emission_time_laser_2
+            )
+
+            return momentum_transfer * (noise_laser_1 - noise_laser_2)
+
+        else:
+            return direction_sign(pulse = pulse) * momentum_transfer * noise_laser_1
+
     def laser_reference_height(pulse: int) -> Decimal:
 
         """ Height the laser phase of the pulse refers to: The light carries the phase of the laser that emits it, i.e. the spatial kick phase is k (z - z_reference).
@@ -601,43 +1121,153 @@ def numerical_phases(
         With k measured from the origin z = 0 instead, the phase would depend on the choice of the origin as soon as k changes from pulse to pulse (Doppler tuning). """
         return upper_laser_height if direction_sign(pulse = pulse) == -1 else lower_laser_height
 
-    def single_photon_temporal_kick_phase(
+    def photon_wave_number(pulse: int) -> Decimal:
+
+        """ Wave number k_i = w_i / c of the light of single photon pulse i. Its frequency w_i = k c (1 + s v_i / c) is tuned to the reference velocity v_i of the pulse (doppler_shift_pulse),
+        s is the light direction (+1 = up, -1 = down). Without the Doppler effect, k_i = k. """
+        return k_effective * (1 + direction_sign(pulse = pulse) * doppler_shift_pulse[pulse])
+
+    def single_photon_momentum_transfer(
         arm: str,  # "upper" or "lower"
         pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
-        interaction_height: Decimal,  # Height of the atom at the interaction, as in the spatial kick phase.
-        doppler_shift: Decimal,  # Doppler parameter v/c of the atom at the interaction.
-    ) -> Decimal:
+    ) -> tuple[Decimal, Decimal]:
 
-        """ The light travelling in direction s (+1 = up, -1 = down) has the phase s k z - w t with w = k c (1 + s doppler_shift), s.t. it is resonant with the moving atom.
-        The atom picks up +phase for absorption (g -> e) and -phase for stimulated emission (e -> g). Absorption kicks the atom along the light, s.t. a single photon transition with the photon momentum p (in units of ħk)
-        imprints p k z - s p w t. The spatial part p k z is contained in the spatial kick phase. Here we return the temporal part with the photon travel time s (z - z_laser) / c instead of the absolute time,
-        since the phase of the laser at emission is common to both arms. Along the light ray, both parts cancel up to the Doppler shift: The laser phase only depends on the emission time.
-        The travel time is therefore taken from the same height z as the spatial kick phase. A gravitational wave changes the arrival times of the light (and hence the time in the excited state),
-        but not the laser phase that the light carries from its emission to the atom.
-
-        Only the one photon that changes the internal state is a single photon transition. Further photon momenta of the pulse (LMT in a single instant) are LMT pairs of counter-propagating photons,
-        whose laser phase k z per photon momentum remains, see validate_single_photon_pulses_with_fsl. """
+        """ Splits the momentum transfer of a single photon pulse to the arm (units of hbar k, with the detuning factor) into (state changing photon, LMT pairs).
+        Only the one photon that changes the internal state is a single photon transition. Further photon momenta of the pulse (LMT in a single instant) are LMT pairs of counter-propagating
+        photons, see validate_single_photon_pulses_with_fsl. Without internal state change, all photon momenta are LMT pairs.
+        With the finite speed of light, each photon is a pulse of its own (split_lmt_pulses) and changes the internal state, so there are no LMT pairs. """
 
         pulse = pulse % len(interaction_type)
 
         if arm == "upper":
-            trans_momentum, momentum_quanta, internal_states = trans_momentum_upper_path[pulse], momentum_quanta_upper_path, internal_state_upper_path
+            trans_momentum = trans_momentum_upper_path[pulse]
+            momentum_quanta = momentum_quanta_upper_path
+            internal_states = internal_state_upper_path
+
         else:
-            trans_momentum, momentum_quanta, internal_states = trans_momentum_lower_path[pulse], momentum_quanta_lower_path, internal_state_lower_path
+            trans_momentum = trans_momentum_lower_path[pulse]
+            momentum_quanta = momentum_quanta_lower_path
+            internal_states = internal_state_lower_path
 
         photon_number = abs(momentum_quanta[pulse + 1] - momentum_quanta[pulse])
+
         if photon_number == 0 or internal_states[pulse] == internal_states[pulse + 1]:
+            return Decimal(0), trans_momentum
+
+        state_changing_photon = trans_momentum / photon_number
+
+        return state_changing_photon, trans_momentum - state_changing_photon
+
+    def single_photon_spatial_kick_phase(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+    ) -> Decimal:
+
+        """ Spatial part of the laser phase imprinted by a single photon pulse. The light travelling in the direction s (+1 = up, -1 = down) has the phase s k_i (z - z_laser) - w_i (t - t_emission),
+        with the wave number k_i = w_i / c of the light (photon_wave_number). The atom picks up +phase for absorption (g -> e) and -phase for stimulated emission (e -> g), and absorption kicks the atom
+        along the light. The photon that changes the internal state, with the momentum p_1 (units of hbar k, + for a kick up), therefore imprints p_1 k_i (z - z_laser) - s p_1 w_i (t - t_emission).
+        The temporal part is single_photon_temporal_kick_phase. The LMT pairs (p_pair, see single_photon_momentum_transfer) imprint p_pair k (z - z_middle): A pair absorbs from one laser and emits
+        into the other one, i.e. s k (z - z_1) + s k (z - z_2) for a kick of 2 s photon momenta. Per photon momentum, this refers to the middle z_middle between both lasers, for both light directions.
+        In a pair of counter-propagating photons, the first order Doppler shifts of both photons cancel. The phase is the one of the light: It does not depend on the mass of the atom
+        (see single_photon_kick_velocity).
+        Note (previous version): The LMT pairs referred to the laser of the pulse, p_pair k (z - z_laser). A closing pulse from the other laser (an MZI with an even number of photon momenta
+        per pulse, see mach_zehnder) then added n k baseline to the phase without the finite speed of light.
+        Note (previous version): The spatial part used the kick velocity per unit momentum transfer, i.e. k (1 - v^2 / (2 c^2)) + recoil_frequency v / c^2, divided by (1 + clock_mass_gain)
+        in the excited state, for all photon momenta. With the finite speed of light, it did not cancel the temporal part, which used k_i:
+        A single photon gradiometer kept a spurious kick phase, - W without the Doppler effect and -/+ 3 U - W with it (light up / down; W = U v_rec / (g T), U = Q k L g^2 T^2 / c^2),
+        and a single clock MZI measured g (1 + 2 x) instead of g (1 - x) with the Doppler effect (x = s (g T - v_0) / c). """
+
+        state_changing_photon, lmt_pairs = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )
+
+        """ The state changing photon has the wave number k_i and refers to the laser of the pulse, the LMT pairs have the wave number k and refer to the middle between both lasers. """
+        state_changing_photon_phase = state_changing_photon * photon_wave_number(pulse = pulse) * (interaction_height - laser_reference_height(pulse = pulse))
+        lmt_pairs_phase = lmt_pairs * k_effective * (interaction_height - (lower_laser_height + upper_laser_height) / 2)
+
+        return state_changing_photon_phase + lmt_pairs_phase
+
+    def single_photon_temporal_kick_phase(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        interaction_height: Decimal,  # Height of the atom at the interaction, as in the spatial kick phase.
+    ) -> Decimal:
+
+        """ Temporal part - s p_1 w_i (t - t_emission) of the laser phase imprinted by the photon that changes the internal state (see single_photon_spatial_kick_phase), with w_i = k_i c.
+        The time since the emission of the pulse is the photon travel time s (z - z_laser) / c from the laser to the interaction height z, taken from the same height as the spatial part.
+        Both parts therefore cancel: The imprinted phase is the phase of the laser at the emission, which is common to both arms and set to zero here. The kick phase of the state changing
+        photon is zero, and the signal comes from the different times both arms spend in the excited state (propagation phase). A gravitational wave changes the arrival times of the light
+        (and hence the time in the excited state), but not the laser phase that the light carries from its emission to the atom. The LMT pairs keep their laser phase k z per photon momentum.
+        NOTE: The laser phase at the emission is set to zero for every pulse, i.e. it does not evolve as - w t_emission between the pulses. It cancels between the arms if the emission times,
+        counted + for absorption and - for stimulated emission, add up to the same on both arms, as in a symmetric clock MZI and in the split pulses of split_lmt_pulses. Otherwise the internal
+        phase of the excited state remains, which a continuous laser on resonance would cancel: A clock MZI with the pulse separations T_1 and T_2 gets w_0 (T_2 - T_1) (4e4 rad for 1 us).
+        Note (previous version): The spatial part used k without the first order Doppler shift and with the mass of the excited state, s.t. both parts only cancelled up to these terms. """
+
+        pulse_number = pulse % len(interaction_type)
+
+        if laser_direction[pulse_number] not in ("up", "down"):
+            raise ValueError(
+                "Single photon pulse " + str(pulse_number) + " without light direction (given: " + repr(laser_direction[pulse_number]) + ")."
+            )
+
+        """ Only the photon that changes the internal state imprints a temporal phase (index 0 of single_photon_momentum_transfer). """
+        state_changing_photon = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )[0]
+
+        if state_changing_photon == 0:
             return Decimal(0)
 
-        if laser_direction[pulse] not in ("up", "down"):
-            raise ValueError(f"Single photon pulse {pulse} without light direction (given: {laser_direction[pulse]!r}).")
+        light_direction_sign = direction_sign(pulse = pulse)
+        travel_time = light_direction_sign * (interaction_height - laser_reference_height(pulse = pulse)) / c
 
-        s = direction_sign(pulse = pulse)
-        single_photon_momentum = trans_momentum / photon_number
-        laser_height = lower_laser_height if s == 1 else upper_laser_height
-        travel_time = s * (interaction_height - laser_height) / c
+        return - light_direction_sign * state_changing_photon * travel_time * photon_wave_number(pulse = pulse) * c
 
-        return - s * single_photon_momentum * travel_time * k_effective * (1 + s * doppler_shift) * c
+    def single_photon_kick_velocity(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        velocity: Decimal,  # Velocity of the arm right before the interaction (without the relaunch of the pulse).
+    ) -> Decimal:
+
+        """ Velocity change of the arm by a single photon pulse. The pulse transfers the photon momentum hbar (p_1 k_i + p_pair k) (see single_photon_spatial_kick_phase), and the momentum m v of the arm
+        is conserved with the mass m before and m' after the pulse (m (1 + clock_mass_gain) in the excited state): v' = (m v + hbar (p_1 k_i + p_pair k)) / m'.
+        The change of the mass gives the term - v (m' - m) / m', which cancels the first order Doppler shift of k_i for an atom that moves with the reference velocity of the pulse:
+        In the rest frame of the atom, the photon has the wave number k, and the kick is hbar k / m' (up to second order in v / c).
+        Note (previous version): The kick was p hbar k / m', without the Doppler shift and without the change of the mass (and the output velocity after the last pulse took m' from the state before the pulse). """
+
+        pulse = pulse % len(interaction_type)
+
+        state_changing_photon, lmt_pairs = single_photon_momentum_transfer(
+            arm = arm,
+            pulse = pulse
+        )
+
+        if arm == "upper":
+            internal_states = internal_state_upper_path
+
+        else:
+            internal_states = internal_state_lower_path
+
+        """ Mass of the arm before and after the pulse, in units of the ground state mass m. """
+        if internal_states[pulse] == "e":
+            mass_before = 1 + clock_mass_gain
+
+        else:
+            mass_before = Decimal(1)
+
+        if internal_states[pulse + 1] == "e":
+            mass_after = 1 + clock_mass_gain
+
+        else:
+            mass_after = Decimal(1)
+
+        """ Transferred photon momentum divided by m, i.e. in m/s. """
+        photon_momentum = (state_changing_photon * photon_wave_number(pulse = pulse) + lmt_pairs * k_effective) * hbar_over_m
+
+        return (photon_momentum - velocity * (mass_after - mass_before)) / mass_after
 
     abs_time_upper = absolute_time_offset
     abs_time_lower = absolute_time_offset
@@ -665,19 +1295,11 @@ def numerical_phases(
 
         virtual_atomic_height = initial_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
-        """ For two-photon processes and single-photon processes with an upward momentum kick, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-        This duration is altered from the gravitational wave and is stored in this variable. """
-        time_duration_photon_baseline = propagation_time_photon_full_baseline(
-            height_upper = current_upper_laser_height,
-            height_lower = current_lower_laser_height,
-            time_counter = relative_time_counter,
-        )
-
         # if interaction_type[0] == "Two_Photon" or (interaction_type[0] == "Single_Photon" and trans_momentum_upper_path[0] > 0) or (interaction_type[0] == "Single_Photon" and trans_momentum_lower_path[0] > 0):
         if interaction_type[0] == "Two_Photon":
             """ To calculate the interaction times, one need to know the interaction process.
             If this is a two-photon process, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-            We therefore start by adding the above calculated time duration to both of the time counters. """
+            We therefore start by adding the flight time over the full (stretched) baseline, from the upper laser down to the retro-reflection mirror, to the time counters. """
             delta_time = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
@@ -780,7 +1402,7 @@ def numerical_phases(
                 abs_time_lower += delta_time
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         else:
             """ No interaction happends with the upper path. There is no interaction process happening here. """
@@ -819,12 +1441,8 @@ def numerical_phases(
         first_interaction_height = initial_height
         first_interaction_velocity = initial_velocity
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift = first_interaction_velocity / c
-
-    else:
-        doppler_shift = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the first pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+    doppler_shift = doppler_shift_pulse[0]
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~~~ Mirror Jitter First Beam Splitter ~~~~~
@@ -836,7 +1454,7 @@ def numerical_phases(
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_upper
+                time = mirror_reflection_time(emission_time = first_emission_time)
             )
         )
 
@@ -848,14 +1466,21 @@ def numerical_phases(
         kick_phase_jitter += (-2 * trans_momentum_lower_path[0] * k_vector_reflected_beam * jitter)
 
     if laser_phase_noise_bool:
-        # Two-photon pulses: The laser phase noise is taken at the emission time of the retro-reflected beam. The direct beam is emitted 2 (z_atom - z_mirror) / c later, this delay is neglected.
-        kick_phase_jitter += direction_sign(pulse = 0) * trans_momentum_upper_path[0] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = first_emission_time
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this pulse).
+        Both arms share the first interaction, so they also share the emission time of laser 2. """
+        kick_phase_jitter += laser_phase_noise_kick(
+            pulse = 0,
+            momentum_transfer = trans_momentum_upper_path[0],
+            emission_time = first_emission_time,
+            travel_time_laser_1 = relative_time_counter,
+            interaction_height = first_interaction_height
         )
-        kick_phase_jitter += - direction_sign(pulse = 0) * trans_momentum_lower_path[0] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = first_emission_time
+        kick_phase_jitter += - laser_phase_noise_kick(
+            pulse = 0,
+            momentum_transfer = trans_momentum_lower_path[0],
+            emission_time = first_emission_time,
+            travel_time_laser_1 = relative_time_counter,
+            interaction_height = first_interaction_height
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -863,34 +1488,52 @@ def numerical_phases(
     # ~~~ ("Spatial Kick Phase") ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    """ The first laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-    first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-        trans_momentum_upper_path[0]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = first_interaction_velocity,
-            internal_state = internal_state_upper_path[1]
-        ).normalize()
-    )
+    if interaction_type[0] == "Single_Photon":
+        """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+        upper_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "upper",
+                pulse = 0,
+                interaction_height = first_interaction_height
+            )
+        )
+        lower_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "lower",
+                pulse = 0,
+                interaction_height = first_interaction_height
+            )
+        )
 
-    first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-        trans_momentum_lower_path[0]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = first_interaction_velocity,
-            internal_state = internal_state_lower_path[1]
-        ).normalize()
-    )
+    else:
+        """ The first laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+        first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+            trans_momentum_upper_path[0]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[0],
+                internal_state = internal_state_upper_path[1]
+            ).normalize()
+        )
 
-    """ The first laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-    upper_spatial_kick_phase_list.append(
-        (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
-        * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-        / hbar_over_m
-    )
-    lower_spatial_kick_phase_list.append(
-        (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
-        * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-        / hbar_over_m
-    )
+        first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+            trans_momentum_lower_path[0]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[0],
+                internal_state = internal_state_lower_path[1]
+            ).normalize()
+        )
+
+        """ The first laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        upper_spatial_kick_phase_list.append(
+            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+            / hbar_over_m
+        )
+        lower_spatial_kick_phase_list.append(
+            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+            / hbar_over_m
+        )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Photon Flight Times ~~~
@@ -949,14 +1592,12 @@ def numerical_phases(
             upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "upper",
                 pulse = 0,
-                interaction_height = first_interaction_height,
-                doppler_shift = doppler_shift,
+                interaction_height = first_interaction_height
             )
             lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "lower",
                 pulse = 0,
-                interaction_height = first_interaction_height,
-                doppler_shift = doppler_shift,
+                interaction_height = first_interaction_height
             )
 
         upper_temporal_kick_phase_list.append(upper_imprinted_temporal_phase)
@@ -1004,19 +1645,34 @@ def numerical_phases(
         lower_velocities_numerics.append(first_interaction_velocity + Decimal(lower_relaunches[0]))
 
     """ The free atomic evolution starts after the first beam splitter pulse.
-    We define the time_window for this propagation to be the length of the path segment (interval_length_num) and divide it by the predefined value of the time_discretization. """
-    time_window = interval_length_num[0] / time_discretization
+    We define the time_window for this propagation to be the length of the path segment (interval_length_num) and divide it by its number of time steps (steps_per_interval, time_discretization without split LMT pulses). """
+    time_window = interval_length_num[0] / steps_per_interval[0]
 
     """ Step 2:
     Next one appends the first time step after the beam splitter.
     For this we need to add the recoil velocity (trans_momentum_upper/lower_path[0] * hbar_over_m * k_effective) and include a factor of 1 / (1 + clock_mass_gain) to include the potentially higer mass of the atom if it is initiallized in the excited state.
+    This holds for two-photon pulses. Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
     With this velocity the atom is propagated through the first time window (exactly as in the while-loop below), so that the atom and the absolute time counter stay in sync. Otherwise each segment is one time window short and the next pulse hits the atom at z(T - dt).
     We also increase the absolute time counter after this step for each path.
     """
     first_interval_length = interval_length_num[0]
 
-    if internal_state_upper_path[1] == "e":
+    """ The first step ends at the emission of the next pulse at the latest. The absolute time counters already contain the light travel time to the atom, so one full time window would
+    overshoot the next pulse if the interval is shorter than one time window plus the light travel time, e.g. the 1 us between two split LMT pulses with a single time step (see steps_per_interval).
+    For the usual intervals with many time steps, the first step is one time window. """
+    first_step_upper = min(time_window, first_interval_length + absolute_time_offset - abs_time_upper)
+    first_step_lower = min(time_window, first_interval_length + absolute_time_offset - abs_time_lower)
+
+    if interaction_type[0] == "Single_Photon":
+        kick_velocity_upper = upper_velocities_numerics[0] + single_photon_kick_velocity(
+            arm = "upper",
+            pulse = 0,
+            velocity = first_interaction_velocity
+        )
+
+    elif internal_state_upper_path[1] == "e":
         kick_velocity_upper = upper_velocities_numerics[0] + trans_momentum_upper_path[0] * hbar_over_m * k_effective / (1 + clock_mass_gain)
+
     else:
         kick_velocity_upper = upper_velocities_numerics[0] + trans_momentum_upper_path[0] * hbar_over_m * k_effective
 
@@ -1025,7 +1681,7 @@ def numerical_phases(
             atom_trajectory(
                 start_height = first_interaction_height,
                 start_velocity = kick_velocity_upper,
-                time_step = time_window,
+                time_step = first_step_upper,
                 model = trajectory_gravity_model,
                 absolute_time = abs_time_upper,
                 additional_acceleration = add_acceleration,
@@ -1034,7 +1690,7 @@ def numerical_phases(
                 tungsten_positions = tungsten_positions,
                 test_mass = test_mass
             ),
-            time_window,
+            first_step_upper,
             internal_state_upper_path[1],
         ]
     )
@@ -1042,7 +1698,7 @@ def numerical_phases(
         atom_velocity(
             start_height = upper_heights_numerics[-1][0],
             start_velocity = kick_velocity_upper,
-            time_step = time_window,
+            time_step = first_step_upper,
             model = trajectory_gravity_model,
             absolute_time = abs_time_upper,
             additional_acceleration = add_acceleration,
@@ -1053,10 +1709,18 @@ def numerical_phases(
         )
     )
 
-    abs_time_upper += time_window
+    abs_time_upper += first_step_upper
 
-    if internal_state_lower_path[1] == "e":
+    if interaction_type[0] == "Single_Photon":
+        kick_velocity_lower = lower_velocities_numerics[0] + single_photon_kick_velocity(
+            arm = "lower",
+            pulse = 0,
+            velocity = first_interaction_velocity
+        )
+
+    elif internal_state_lower_path[1] == "e":
         kick_velocity_lower = lower_velocities_numerics[0] + trans_momentum_lower_path[0] * hbar_over_m * k_effective / (1 + clock_mass_gain)
+
     else:
         kick_velocity_lower = lower_velocities_numerics[0] + trans_momentum_lower_path[0] * hbar_over_m * k_effective
 
@@ -1065,7 +1729,7 @@ def numerical_phases(
             atom_trajectory(
                 start_height = first_interaction_height,
                 start_velocity = kick_velocity_lower,
-                time_step = time_window,
+                time_step = first_step_lower,
                 model = trajectory_gravity_model,
                 absolute_time = abs_time_lower,
                 additional_acceleration = add_acceleration,
@@ -1074,7 +1738,7 @@ def numerical_phases(
                 tungsten_positions = tungsten_positions,
                 test_mass = test_mass
             ),
-            time_window,
+            first_step_lower,
             internal_state_lower_path[1],
         ]
     )
@@ -1082,7 +1746,7 @@ def numerical_phases(
         atom_velocity(
             start_height = lower_heights_numerics[-1][0],
             start_velocity = kick_velocity_lower,
-            time_step = time_window,
+            time_step = first_step_lower,
             model = trajectory_gravity_model,
             absolute_time = abs_time_lower,
             additional_acceleration = add_acceleration,
@@ -1093,7 +1757,7 @@ def numerical_phases(
         )
     )
 
-    abs_time_lower += time_window
+    abs_time_lower += first_step_lower
 
     """Step 3:
     While-loop propagation through full time windows, until only one more full time window would fit before the next laser pulse starts. """
@@ -1387,7 +2051,7 @@ def numerical_phases(
                     abs_time_upper += time_delta
 
                 else:
-                    raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                    raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
             """ Now we know that the travel time of the photon(s) in the next beam splitter/mirror took relative_time_counter_upper_path seconds.
             From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -1427,19 +2091,14 @@ def numerical_phases(
         # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        """ Doppler shift parameter used to know how much the light field needs to be Doppler detuned. """
-        if include_Doppler_effect:
-            doppler_shift_upper = next_interaction_velocity_upper / c
-
-        else:
-            """ Set to zero, if Doppler shift is not included at the beginning of the function. """
-            doppler_shift_upper = Decimal(0)
+        """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+        doppler_shift_upper = doppler_shift_pulse[index + 1]
 
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
-                    time = abs_time_upper
+                    time = mirror_reflection_time(emission_time = emission_time_upper)
                 )
             )
 
@@ -1448,9 +2107,13 @@ def numerical_phases(
             kick_phase_jitter += (2 * trans_momentum_upper_path[index + 1] * k_vector_reflected_beam * jitter)
 
         if laser_phase_noise_bool:
-            kick_phase_jitter += direction_sign(pulse = index + 1) * trans_momentum_upper_path[index + 1] * phase_noise(
-                phase_noise_model_phases = random_phases_laser_noise,
-                time = emission_time_upper
+            """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+            kick_phase_jitter += laser_phase_noise_kick(
+                pulse = index + 1,
+                momentum_transfer = trans_momentum_upper_path[index + 1],
+                emission_time = emission_time_upper,
+                travel_time_laser_1 = relative_time_counter_upper_path,
+                interaction_height = next_interaction_height_upper
             )
 
         """
@@ -1590,7 +2253,7 @@ def numerical_phases(
                     abs_time_lower += time_delta
 
                 else:
-                    raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                    raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
             """ Now we know that the travel time of the photon(s) in the second beam splitter/mirror took relative_time_counter_lower_path seconds.
             From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -1629,18 +2292,14 @@ def numerical_phases(
         # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        # Doppler parameter
-        if include_Doppler_effect:
-            doppler_shift_lower = next_interaction_velocity_lower / c
-
-        else:
-            doppler_shift_lower = Decimal(0)
+        """ Doppler parameter v / c of the laser frequency of the pulse (see doppler_shift_pulse). """
+        doppler_shift_lower = doppler_shift_pulse[index + 1]
 
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
-                    time = abs_time_lower
+                    time = mirror_reflection_time(emission_time = emission_time_lower)
                 )
             )
 
@@ -1649,9 +2308,13 @@ def numerical_phases(
             kick_phase_jitter += (- 2 * trans_momentum_lower_path[index + 1] * k_vector_reflected_beam * jitter)
 
         if laser_phase_noise_bool:
-            kick_phase_jitter += - direction_sign(pulse = index + 1) * trans_momentum_lower_path[index + 1] * phase_noise(
-                phase_noise_model_phases = random_phases_laser_noise,
-                time = emission_time_lower
+            """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+            kick_phase_jitter += - laser_phase_noise_kick(
+                pulse = index + 1,
+                momentum_transfer = trans_momentum_lower_path[index + 1],
+                emission_time = emission_time_lower,
+                travel_time_laser_1 = relative_time_counter_lower_path,
+                interaction_height = next_interaction_height_lower
             )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1659,34 +2322,52 @@ def numerical_phases(
         # ~~~ ("Spatial Kick Phase") ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        """ The next laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-        next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-            trans_momentum_upper_path[index + 1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = next_interaction_velocity_upper,
-                internal_state = internal_state_upper_path[index + 2]
-            ).normalize()
-        )
+        if interaction_type[index + 1] == "Single_Photon":
+            """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+            upper_spatial_kick_phase_list.append(
+                single_photon_spatial_kick_phase(
+                    arm = "upper",
+                    pulse = index + 1,
+                    interaction_height = next_interaction_height_upper
+                )
+            )
+            lower_spatial_kick_phase_list.append(
+                single_photon_spatial_kick_phase(
+                    arm = "lower",
+                    pulse = index + 1,
+                    interaction_height = next_interaction_height_lower
+                )
+            )
 
-        next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-            trans_momentum_lower_path[index + 1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = next_interaction_velocity_lower,
-                internal_state = internal_state_lower_path[index + 2]
-            ).normalize()
-        )
+        else:
+            """ The next laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+            next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+                trans_momentum_upper_path[index + 1]
+                * doppler_and_mass_corrected_kick_velocity(
+                    vel = reference_velocity_pulse[index + 1],
+                    internal_state = internal_state_upper_path[index + 2]
+                ).normalize()
+            )
 
-        """ The next laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-        upper_spatial_kick_phase_list.append(
-            (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
-            * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-            / hbar_over_m
-        )
-        lower_spatial_kick_phase_list.append(
-            (next_interaction_height_lower - laser_reference_height(pulse = index + 1)).normalize()
-            * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-            / hbar_over_m
-        )
+            next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+                trans_momentum_lower_path[index + 1]
+                * doppler_and_mass_corrected_kick_velocity(
+                    vel = reference_velocity_pulse[index + 1],
+                    internal_state = internal_state_lower_path[index + 2]
+                ).normalize()
+            )
+
+            """ The next laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+            upper_spatial_kick_phase_list.append(
+                (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
+                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+                / hbar_over_m
+            )
+            lower_spatial_kick_phase_list.append(
+                (next_interaction_height_lower - laser_reference_height(pulse = index + 1)).normalize()
+                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+                / hbar_over_m
+            )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         # ~~~~~ Photon Flight Times ~~~~~
@@ -1767,14 +2448,12 @@ def numerical_phases(
                 upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                     arm = "upper",
                     pulse = index + 1,
-                    interaction_height = next_interaction_height_upper,
-                    doppler_shift = doppler_shift_upper,
+                    interaction_height = next_interaction_height_upper
                 )
                 lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                     arm = "lower",
                     pulse = index + 1,
-                    interaction_height = next_interaction_height_lower,
-                    doppler_shift = doppler_shift_lower,
+                    interaction_height = next_interaction_height_lower
                 )
 
             """ Append the temporal kick phases to their respective lists. """
@@ -1853,7 +2532,12 @@ def numerical_phases(
         # ~~~ Next atom propagation ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        time_window = interval_length_num[index + 1] / time_discretization
+        time_window = interval_length_num[index + 1] / steps_per_interval[index + 1]
+        next_end_of_interval = Decimal(sum(interval_length_num[: (index + 2)]))
+
+        # The first step ends at the emission of the next pulse at the latest, see the first step after the first pulse.
+        first_step_upper = min(time_window, next_end_of_interval + absolute_time_offset - abs_time_upper)
+        first_step_lower = min(time_window, next_end_of_interval + absolute_time_offset - abs_time_lower)
 
         # Initial conditions for the next interferometry paths: The kicked atom is propagated through the first time window (as in the while-loop below), so that atom and absolute time counter stay in sync.
         if upper_relaunches is not None:
@@ -1861,12 +2545,24 @@ def numerical_phases(
         else:
             relaunch_vel = Decimal(0)
 
-        if internal_state_upper_path[index + 2] == "e":
+        if interaction_type[index + 1] == "Single_Photon":
+            kick_velocity_upper = (
+                next_interaction_velocity_upper
+                + relaunch_vel
+                + single_photon_kick_velocity(
+                    arm = "upper",
+                    pulse = index + 1,
+                    velocity = next_interaction_velocity_upper
+                )
+            )
+
+        elif internal_state_upper_path[index + 2] == "e":
             kick_velocity_upper = (
                 next_interaction_velocity_upper
                 + relaunch_vel
                 + trans_momentum_upper_path[index + 1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
             )
+
         else:
             kick_velocity_upper = (
                 next_interaction_velocity_upper
@@ -1879,7 +2575,7 @@ def numerical_phases(
                 atom_trajectory(
                     start_height = next_interaction_height_upper,
                     start_velocity = kick_velocity_upper,
-                    time_step = time_window,
+                    time_step = first_step_upper,
                     model = trajectory_gravity_model,
                     absolute_time = abs_time_upper,
                     additional_acceleration = add_acceleration,
@@ -1888,7 +2584,7 @@ def numerical_phases(
                     tungsten_positions = tungsten_positions,
                     test_mass = test_mass
                 ),
-                time_window,
+                first_step_upper,
                 internal_state_upper_path[index + 2],
             ]
         )
@@ -1896,7 +2592,7 @@ def numerical_phases(
             atom_velocity(
                 start_height = upper_heights_numerics[-1][0],
                 start_velocity = kick_velocity_upper,
-                time_step = time_window,
+                time_step = first_step_upper,
                 model = trajectory_gravity_model,
                 absolute_time = abs_time_upper,
                 additional_acceleration = add_acceleration,
@@ -1907,19 +2603,31 @@ def numerical_phases(
             )
         )
 
-        abs_time_upper += time_window
+        abs_time_upper += first_step_upper
 
         if lower_relaunches is not None:
             relaunch_vel = Decimal(lower_relaunches[index + 1])
         else:
             relaunch_vel = Decimal(0)
 
-        if internal_state_lower_path[index + 2] == "e":
+        if interaction_type[index + 1] == "Single_Photon":
+            kick_velocity_lower = (
+                next_interaction_velocity_lower
+                + relaunch_vel
+                + single_photon_kick_velocity(
+                    arm = "lower",
+                    pulse = index + 1,
+                    velocity = next_interaction_velocity_lower
+                )
+            )
+
+        elif internal_state_lower_path[index + 2] == "e":
             kick_velocity_lower = (
                 next_interaction_velocity_lower
                 + relaunch_vel
                 + trans_momentum_lower_path[index + 1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
             )
+
         else:
             kick_velocity_lower = (
                 next_interaction_velocity_lower
@@ -1932,7 +2640,7 @@ def numerical_phases(
                 atom_trajectory(
                     start_height = next_interaction_height_lower,
                     start_velocity = kick_velocity_lower,
-                    time_step = time_window,
+                    time_step = first_step_lower,
                     model = trajectory_gravity_model,
                     absolute_time = abs_time_lower,
                     additional_acceleration = add_acceleration,
@@ -1941,7 +2649,7 @@ def numerical_phases(
                     tungsten_positions = tungsten_positions,
                     test_mass = test_mass
                 ),
-                time_window,
+                first_step_lower,
                 internal_state_lower_path[index + 2],
             ]
         )
@@ -1949,7 +2657,7 @@ def numerical_phases(
             atom_velocity(
                 start_height = lower_heights_numerics[-1][0],
                 start_velocity = kick_velocity_lower,
-                time_step = time_window,
+                time_step = first_step_lower,
                 model = trajectory_gravity_model,
                 absolute_time = abs_time_lower,
                 additional_acceleration = add_acceleration,
@@ -1960,11 +2668,9 @@ def numerical_phases(
             )
         )
 
-        abs_time_lower += time_window
+        abs_time_lower += first_step_lower
 
         # Step 2: While-loop propagation through full time windows, until only one more full time window would fit before the next laser pulse starts
-        next_end_of_interval = Decimal(sum(interval_length_num[: (index + 2)]))
-
         while (
             abs_time_upper + time_window <= next_end_of_interval + absolute_time_offset
         ):
@@ -2264,7 +2970,7 @@ def numerical_phases(
 
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         """ Now we know that the travel time of the photon(s) in the next beam splitter/mirror took relative_time_counter_upper_path seconds.
         From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -2303,18 +3009,14 @@ def numerical_phases(
     # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift_upper = last_interaction_velocity_upper / c
-
-    else:
-        doppler_shift_upper = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
+    doppler_shift_upper = doppler_shift_pulse[-1]
 
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_upper
+                time = mirror_reflection_time(emission_time = emission_time_upper)
             )
         )
 
@@ -2324,9 +3026,13 @@ def numerical_phases(
         )
 
     if laser_phase_noise_bool:
-        kick_phase_jitter += direction_sign(pulse = -1) * trans_momentum_upper_path[-1] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = emission_time_upper
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+        kick_phase_jitter += laser_phase_noise_kick(
+            pulse = -1,
+            momentum_transfer = trans_momentum_upper_path[-1],
+            emission_time = emission_time_upper,
+            travel_time_laser_1 = relative_time_counter_upper_path,
+            interaction_height = last_interaction_height_upper
         )
 
     """
@@ -2486,7 +3192,7 @@ def numerical_phases(
 
 
             else:
-                raise ValueError("Single photon pulse without light direction. Set single_photon_laser_direction of the interferometer.")
+                raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         """ Now we know that the travel time of the photon(s) in the second beam splitter/mirror took relative_time_counter_lower_path seconds.
         From this we can calculate the atom's position and velocity at the time of the second interaction: """
@@ -2525,18 +3231,14 @@ def numerical_phases(
     # ~~~ Laser Phase Noise Last Interaction Upper Path ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Doppler parameter
-    if include_Doppler_effect:
-        doppler_shift_lower = last_interaction_velocity_lower / c
-
-    else:
-        doppler_shift_lower = Decimal(0)
+    """ Doppler parameter v / c of the laser frequency of the pulse (see doppler_shift_pulse). """
+    doppler_shift_lower = doppler_shift_pulse[-1]
 
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         jitter = Decimal(
             create_displacement_noise_at_time(
                 random_phases = random_phases_mirror_jitter,
-                time = abs_time_lower
+                time = mirror_reflection_time(emission_time = emission_time_lower)
             )
         )
 
@@ -2545,9 +3247,13 @@ def numerical_phases(
         kick_phase_jitter += (- 2 * trans_momentum_lower_path[-1] * k_vector_reflected_beam * jitter)
 
     if laser_phase_noise_bool:
-        kick_phase_jitter += - direction_sign(pulse = -1) * trans_momentum_lower_path[-1] * phase_noise(
-            phase_noise_model_phases = random_phases_laser_noise,
-            time = emission_time_lower
+        """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+        kick_phase_jitter += - laser_phase_noise_kick(
+            pulse = -1,
+            momentum_transfer = trans_momentum_lower_path[-1],
+            emission_time = emission_time_lower,
+            travel_time_laser_1 = relative_time_counter_lower_path,
+            interaction_height = last_interaction_height_lower
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2555,33 +3261,51 @@ def numerical_phases(
     # ~~~ ("Spatial Kick Phase") ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    """ The last laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
-    last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
-        trans_momentum_upper_path[-1]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = last_interaction_velocity_upper,
-            internal_state = internal_state_upper_path[-1]
-        ).normalize()
-    )
-    last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
-        trans_momentum_lower_path[-1]
-        * doppler_and_mass_corrected_kick_velocity(
-            vel = last_interaction_velocity_lower,
-            internal_state = internal_state_lower_path[-1]
-        ).normalize()
-    )
+    if interaction_type[-1] == "Single_Photon":
+        """ Single photon pulse: the laser phase of the light, see single_photon_spatial_kick_phase. """
+        upper_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "upper",
+                pulse = -1,
+                interaction_height = last_interaction_height_upper
+            )
+        )
+        lower_spatial_kick_phase_list.append(
+            single_photon_spatial_kick_phase(
+                arm = "lower",
+                pulse = -1,
+                interaction_height = last_interaction_height_lower
+            )
+        )
 
-    """ The last laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
-    upper_spatial_kick_phase_list.append(
-        (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
-        * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-        / hbar_over_m
-    )
-    lower_spatial_kick_phase_list.append(
-        (last_interaction_height_lower - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
-        * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-        / hbar_over_m
-    )
+    else:
+        """ The last laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+        last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+            trans_momentum_upper_path[-1]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[-1],
+                internal_state = internal_state_upper_path[-1]
+            ).normalize()
+        )
+        last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+            trans_momentum_lower_path[-1]
+            * doppler_and_mass_corrected_kick_velocity(
+                vel = reference_velocity_pulse[-1],
+                internal_state = internal_state_lower_path[-1]
+            ).normalize()
+        )
+
+        """ The last laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        upper_spatial_kick_phase_list.append(
+            (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
+            / hbar_over_m
+        )
+        lower_spatial_kick_phase_list.append(
+            (last_interaction_height_lower - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
+            / hbar_over_m
+        )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Photon Flight Times ~~~
@@ -2657,14 +3381,12 @@ def numerical_phases(
             upper_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "upper",
                 pulse = -1,
-                interaction_height = last_interaction_height_upper,
-                doppler_shift = doppler_shift_upper,
+                interaction_height = last_interaction_height_upper
             )
             lower_imprinted_temporal_phase += single_photon_temporal_kick_phase(
                 arm = "lower",
                 pulse = -1,
-                interaction_height = last_interaction_height_lower,
-                doppler_shift = doppler_shift_lower,
+                interaction_height = last_interaction_height_lower
             )
 
         upper_temporal_kick_phase_list.append(
@@ -2749,17 +3471,34 @@ def numerical_phases(
 
     # Length of the last interval between two pulses (time_intervals has one entry per interval between two consecutive pulses).
     # It sets the time windows of the propagation until the detection; the stored time windows and the trajectory steps have to use the same length.
-    last_interval_length = interval_length_num[-1]
+    # With split LMT pulses, this is the last interval of the given interferometer, not the short interval within the split sequence of the last pulse.
+    last_interval_length = original_interval_lengths[-1]
     time_window = last_interval_length / time_discretization
 
     # Velocities directly after the last pulse. The separation phase needs them for every detection time, also if there is no further propagation.
-    if internal_state_upper_path[-2] == "e":
+    if interaction_type[-1] == "Single_Photon":
+        output_velocity_upper = last_interaction_velocity_upper + single_photon_kick_velocity(
+            arm = "upper",
+            pulse = -1,
+            velocity = last_interaction_velocity_upper
+        )
+
+    elif internal_state_upper_path[-2] == "e":
         output_velocity_upper = last_interaction_velocity_upper + trans_momentum_upper_path[-1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
+
     else:
         output_velocity_upper = last_interaction_velocity_upper + trans_momentum_upper_path[-1] * Decimal(hbar_over_m * k_effective)
 
-    if internal_state_lower_path[-2] == "e":
+    if interaction_type[-1] == "Single_Photon":
+        output_velocity_lower = last_interaction_velocity_lower + single_photon_kick_velocity(
+            arm = "lower",
+            pulse = -1,
+            velocity = last_interaction_velocity_lower
+        )
+
+    elif internal_state_lower_path[-2] == "e":
         output_velocity_lower = last_interaction_velocity_lower + trans_momentum_lower_path[-1] * Decimal(hbar_over_m * k_effective / (1 + clock_mass_gain))
+
     else:
         output_velocity_lower = last_interaction_velocity_lower + trans_momentum_lower_path[-1] * Decimal(hbar_over_m * k_effective)
 
@@ -3019,6 +3758,7 @@ def num_phase_with_origin(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3045,6 +3785,7 @@ def num_phase_with_origin(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3109,6 +3850,7 @@ def numerical_differential_interferometer(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3138,6 +3880,7 @@ def numerical_differential_interferometer(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3165,6 +3908,7 @@ def numerical_differential_interferometer(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3198,6 +3942,7 @@ def numerical_same_interferometer_height_difference(
     detection_time: Decimal = Decimal(0),
     absolute_time_offset: Decimal = Decimal(0),
     random_phases_laser_noise: list | None = None,
+    random_phases_laser_noise_2: list | None = None,
     random_phases_mirror_jitter: list | None = None,
     add_gravity: Decimal | float | int | None = None,
     gw: GravWave = zeroGW,
@@ -3225,6 +3970,7 @@ def numerical_same_interferometer_height_difference(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,
@@ -3252,6 +3998,7 @@ def numerical_same_interferometer_height_difference(
         detection_time = detection_time,
         absolute_time_offset = absolute_time_offset,
         random_phases_laser_noise = random_phases_laser_noise,
+        random_phases_laser_noise_2 = random_phases_laser_noise_2,
         random_phases_mirror_jitter = random_phases_mirror_jitter,
         add_gravity = add_gravity,
         gw = gw,

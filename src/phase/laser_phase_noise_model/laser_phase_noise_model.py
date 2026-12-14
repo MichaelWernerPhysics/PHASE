@@ -10,7 +10,8 @@ from phase.white_noise import white_noise_lines
 
 """ The laser phase noise is white noise with a constant one-sided PSD in a frequency band, represented by one sinusoid per frequency line (see white_noise_lines).
 numerical_phases includes it for interferometers with "Laser Phase" in their noise list and takes one random phase per line (random_phases_laser_noise),
-e.g. numpy.random.default_rng(seed).uniform(0, 2 pi, len(frequencies_and_noise)).
+e.g. numpy.random.default_rng(seed).uniform(0, 2 pi, len(frequencies_and_noise)). Two-photon pulses use two independent lasers with this PSD,
+laser 2 with its own random phases (random_phases_laser_noise_2).
 
 The default of 1e-12 rad^2/Hz (1 µrad/sqrt(Hz)) between 0.1 Hz and 100 Hz is an example. Change it with set_white_phase_noise before the calculation. """
 
