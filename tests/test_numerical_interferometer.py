@@ -8,7 +8,8 @@ Dividing the numerical phase by -N k T^2 therefore has to give back the local g 
 '''
 
 from collections.abc import Callable
-from decimal import Decimal
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal, getcontext, localcontext
 from typing import Any
 
 import numpy as np
@@ -26,6 +27,7 @@ from phase.classes import (
     StanfordMassSimplified,
     TestMass as TungstenTestMass,  # Renamed, so that pytest does not try to collect it as a test class.
 )
+from phase.decimal_additional_functions import precision
 from phase.geometries import create_MZI, mach_zehnder
 from phase.gravitational_model import DEFAULT_G, DEFAULT_GRAVITY_GRADIENT, GravityModel
 from phase.laser_phase_noise_model import phase_noise
@@ -36,9 +38,12 @@ from phase.numerical_interferometer import (
     numerical_same_interferometer_height_difference,
 )
 
+pytestmark = pytest.mark.usefixtures("phase_precision")
+
 ''' Define some constants. '''
 c = Decimal(scp.speed_of_light)
-k_clock = Decimal(2 * scp.pi * 6.8 * 10 ** 9) / c        # Single photon k-vector used in the old tests [1/m]
+with localcontext(prec = precision):
+    k_clock = Decimal(2 * scp.pi * 6.8 * 10 ** 9) / c    # Single photon k-vector used in the old tests [1/m]
 k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))         # Two-photon Raman k_eff of Rubidium [1/m]
 
 
@@ -2155,6 +2160,51 @@ def test_gradiometer_passes_on_z_offset() -> None:
 
     assert gradiometer_phase == expected_phase
     assert gradiometer_phase != default_z_offset
+
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~ Decimal precision ~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~
+
+''' numerical_phases evaluates its phases at 45 significant digits also in a worker thread with the default 28-digit Decimal context, and leaves the caller's context unchanged. '''
+def test_phase_precision_in_worker_thread() -> None:
+    interferometer = mzi()
+
+    def calculate(digits: int) -> list:
+        with localcontext(prec = digits):
+            phases = numerical_phases(
+                interferometer = interferometer, initial_height = 0, initial_velocity = 10,
+                gravity_model = "constant gradient", time_discretization = 10,
+                include_FSL_contribution = False, include_Doppler_effect = False,
+            )
+            assert getcontext().prec == digits
+            return phases[:3]
+
+    expected = calculate(45)
+    assert len(expected[2].as_tuple().digits) == 45
+    with ThreadPoolExecutor(max_workers = 1) as pool:
+        assert pool.submit(calculate, 28).result() == expected
+
+
+''' The phase-summing and differential wrappers evaluate their sums and differences at 45 significant digits regardless of the caller's Decimal precision, and leave the caller's context unchanged. '''
+def test_phase_precision_of_sums_and_differences() -> None:
+    settings: dict[str, Any] = dict(
+        init_height = Decimal(0), init_velocity = Decimal(10), gravity_model = "constant gradient",
+        include_FSL_contribution = False, include_Doppler_effect = False, time_discretization = 10,
+    )
+
+    def calculate() -> tuple[Decimal, Decimal, Decimal]:
+        return (
+            num_phase_with_origin(interferometer = mzi(), **settings),
+            numerical_differential_interferometer(interferometer_1 = mzi(), interferometer_2 = mzi(n = 2), **settings),
+            numerical_same_interferometer_height_difference(interferometer = mzi(), height_delta = Decimal(1), **settings),
+        )
+
+    with localcontext(prec = 45):
+        expected = calculate()
+    with localcontext(prec = 17):
+        assert calculate() == expected
+        assert getcontext().prec == 17
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

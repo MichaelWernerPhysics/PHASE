@@ -290,6 +290,7 @@ def test_sun_and_moon_positions_in_hannover():
     assert all(356 * 10 ** 6 < distance < 407 * 10 ** 6 for distance in hannover.moondistance)
 
 
+@pytest.mark.usefixtures("phase_precision")
 def test_decimal_pi_is_used_for_gravitational_waves():
     assert abs(pi() - Decimal("3.14159265358979323846264338327950288419716939937510")) < Decimal("1e-43")
 

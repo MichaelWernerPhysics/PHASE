@@ -88,7 +88,9 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
 - **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
   two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
-- **Accuracy:** The phases are evaluated with 45 significant digits, with `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
+- **Accuracy:** PHASE evaluates the phases with 45 significant digits, also in worker threads, and leaves your `Decimal` context unchanged.
+  Your own arithmetic on the results runs at your precision (28 digits by default), and its rounding error is far below the discretization error.
+  The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
   first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), but along these trajectories, so it inherits their first order error:
   1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to a few 1e-9 (relative) or better, also for unequal pulse separations.
 

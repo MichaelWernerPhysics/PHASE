@@ -6,7 +6,6 @@ from decimal import Decimal, getcontext
 
 precision = 45
 
-getcontext().prec = precision
 
 def moneyfmt(value, places = 2, curr = '', sep = ',', dp = '.',
              pos = '', neg = '-', trailneg = ''):
