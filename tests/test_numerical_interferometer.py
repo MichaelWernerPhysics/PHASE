@@ -45,6 +45,7 @@ c = Decimal(scp.speed_of_light)
 with localcontext(prec = precision):
     k_clock = Decimal(2 * scp.pi * 6.8 * 10 ** 9) / c    # Single photon k-vector used in the old tests [1/m]
 k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))         # Two-photon Raman k_eff of Rubidium [1/m]
+k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))            # Single photon k-vector of the Sr clock transition (698 nm) [1/m]
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -968,50 +969,37 @@ def test_split_lmt_pulses_get_their_share_of_the_time_steps():
     assert len(split[4]) - len(single[4]) == 18
 
 
-''' Gravitational wave response of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul (see test_gradiometer_gravitational_wave_response_matches_analytical_formula), now with n = 3 and
-n = 4 photon momenta per pulse: 2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Each pulse is split into single photon pulses with alternating light directions, and each photon
+''' Gravitational wave response of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul, doi:10.48550/arXiv.2609.01227 (see test_gradiometer_gravitational_wave_response_matches_analytical_formula),
+now with n = 3 and n = 4 photon momenta per pulse: 2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Each pulse is split into single photon pulses with alternating light directions, and each photon
 crosses the baseline between the ensembles, so the response grows with n. With n = 4, the kicked arm is back in g after each pulse, and the pulses between the first and the last one
-take 5 split pulses (both arms in g need opposite kicks, see split_lmt_pulses). The response agrees with the formula to 3e-8 for n = 3 and to 2e-10 for n = 4.
+take 5 split pulses (both arms in g need opposite kicks, see split_lmt_pulses).
+The sum of the propagation, separation and kick phase agrees with the formula to 9e-11 for n = 3 and to 2.1e-10 for n = 4, with 100 and with 1000 time steps. The kick phase does not see the wave.
+The separation phase depends on n:
+- n = 3: It carries the part s v_end / (n c) of the response (see test_gradiometer_gravitational_wave_response_matches_analytical_formula), measured to 1.1e-6 for light up and
+  1.6e-6 for light down. Only the photon that changes the internal state at the end leaves its light travel time, so this part does not grow with n.
+- n = 4: It does not see the wave (1e-14 of the response). As many photons come from each laser in each pulse, so their light travel times cancel (see test_single_photon_lmt_measures_g).
 Note (previous version): The n photon momenta were imprinted in a single instant. Only the photon that changes the internal state carried the light travel time, the other n - 1 were LMT pairs,
-and the response was 1 / n of the analytical one (0.333333 for n = 3). '''
+and the response was 1 / n of the analytical one (0.333333 for n = 3).
+Note (previous version): The test compared the propagation phase alone with the formula (tolerance 1e-6), 3e-8 for n = 3 and 2e-10 for n = 4. '''
 @pytest.mark.slow
 @pytest.mark.parametrize("n", [3, 4])
 @pytest.mark.parametrize("direction, kick", [("Up", 1), ("Down", -1)])
 def test_gradiometer_gravitational_wave_response_with_lmt_matches_analytical_formula(direction, kick, n):
-    k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))
-    T = Decimal("0.5")
-    Q = 5
-    L = Decimal("69.3274")
-    h = 10 ** -15
-    f = 1
-    recoil_velocity = n * Decimal(scp.hbar) * k_Sr / (87 * Decimal(scp.m_p))
-    # Launch velocity g Q T (the atoms fall back after 2 Q T), reduced by the recoil of the first pulse along its kick direction.
-    initial_velocity = Decimal("9.81") * Q * T - kick * recoil_velocity
-    settings: dict[str, Any] = dict(
-        interferometer = create_MZI(
-            time = T,
-            diamonds = Q,
-            N_LMT = n,
-            k_eff = k_Sr,
-            lower_laser_height = -1,
-            baseline = 102,
-            direction = direction
-        ),
-        height_delta = L,
-        init_height = Decimal(0),
-        init_velocity = initial_velocity,
-        phase_output = "Propagation",
-        include_internal_state_changes = True,
-        time_discretization = 100,
+    response = gradiometer_gravitational_wave_response(
+        direction = direction,
+        kick = kick,
+        n = n
     )
-    phase_with_gw = numerical_same_interferometer_height_difference(gw = GravWave(frequency = f, strain = h), **settings)
-    phase_without_gw = numerical_same_interferometer_height_difference(**settings)
-    response = phase_with_gw - phase_without_gw
+    total_response = response["Propagation"] + response["Separation"] + response["Kick"]
 
-    x = 2 * np.pi * f * float(L) / (2 * scp.speed_of_light)
-    analytical_response = 2 * Q * n * float(k_Sr) * h * float(L) * np.sin(n * x) / (n * x) * np.cos((n - 1) * x) * np.cos(x)
+    assert relative_deviation(value = - kick * total_response, reference = response["Analytical"]) < 5 * 10 ** -10
+    assert abs(response["Kick"]) < Decimal(10) ** -30
 
-    assert abs(- kick * float(response) / analytical_response - 1) < 10 ** -6
+    if n % 2 == 1:
+        assert relative_deviation(value = response["Separation"], reference = kick * response["Final velocity"] / (n * c) * total_response) < 10 ** -5
+
+    else:
+        assert abs(response["Separation"] / total_response) < 10 ** -12
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1240,32 +1228,141 @@ def test_gravitational_wave_without_strain_changes_nothing():
     assert total_phase(gw = GravWave(frequency = 0.3, strain = 0), **settings) == total_phase(**settings)
 
 
-''' Absolute gravitational wave response of a gradiometer, set up as in Fig. 3 of Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers":
-Sr clock transition (698 nm), Q = 5 diamonds, n = 1, T = 0.5 s, f = 1 Hz, both ensembles separated by L = 69.3274 m. The strain h sin(w t + pi/2) gives the full response on resonance,
-2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Both light directions give the same magnitude, the response has the opposite sign of the momentum transfer.
-The remaining relative deviation of 8e-8 does not depend on the time step. '''
-@pytest.mark.parametrize("direction, kick", [("Up", 1), ("Down", -1)])
-def test_gradiometer_gravitational_wave_response_matches_analytical_formula(direction: str, kick: int) -> None:
-    k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))
-    T, Q, n, L, h, f = Decimal("0.5"), 5, 1, Decimal("69.3274"), 10 ** -15, 1
-    recoil_velocity = Decimal(scp.hbar) * k_Sr / (87 * Decimal(scp.m_p))
+def gradiometer_gravitational_wave_response(
+        direction: str,
+        kick: int,
+        n: int
+    ) -> dict[str, Decimal]:
+
+    """ Gravitational wave response (phase with minus without the wave) of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul, doi:10.48550/arXiv.2609.01227, with n photon momenta per pulse, light in the direction
+    "Up" (kick = 1) or "Down" (kick = -1). Lower minus upper ensemble, as numerical_same_interferometer_height_difference.
+    Returns a dictionary with the response of the propagation, separation and kick phase ("Propagation", "Separation", "Kick"),
+    the analytical response 2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c) ("Analytical") and the velocity v_end = v0 - 2 Q g T of the atoms at the last pulse ("Final velocity"). """
+    T = Decimal("0.5")
+    Q = 5
+    L = Decimal("69.3274")
+    h = 10 ** -15
+    f = 1
+    recoil_velocity = n * Decimal(scp.hbar) * k_Sr / (87 * Decimal(scp.m_p))
     # Launch velocity g Q T (the atoms fall back after 2 Q T), reduced by the recoil of the first pulse along its kick direction, as in the code of the paper.
     initial_velocity = Decimal("9.81") * Q * T - kick * recoil_velocity
     settings: dict[str, Any] = dict(
-        interferometer = create_MZI(time = T, diamonds = Q, N_LMT = n, k_eff = k_Sr, lower_laser_height = -1, baseline = 102, direction = direction),
+        interferometer = create_MZI(
+            time = T,
+            diamonds = Q,
+            N_LMT = n,
+            k_eff = k_Sr,
+            lower_laser_height = -1,
+            baseline = 102,
+            direction = direction
+        ),
         height_delta = L,
         init_height = Decimal(0),
         init_velocity = initial_velocity,
-        phase_output = "Propagation",
         include_internal_state_changes = True,
         time_discretization = 100,
     )
-    response = numerical_same_interferometer_height_difference(gw = GravWave(frequency = f, strain = h), **settings) - numerical_same_interferometer_height_difference(**settings)
+
+    response = dict[str, Decimal]()
+    for phase_output in ("Propagation", "Separation", "Kick"):
+        phase_with_gw = numerical_same_interferometer_height_difference(
+            gw = GravWave(frequency = f, strain = h),
+            phase_output = phase_output,
+            **settings
+        )
+        phase_without_gw = numerical_same_interferometer_height_difference(
+            phase_output = phase_output,
+            **settings
+        )
+        response[phase_output] = phase_with_gw - phase_without_gw
 
     x = 2 * np.pi * f * float(L) / (2 * scp.speed_of_light)
-    analytical_response = 2 * Q * n * float(k_Sr) * h * float(L) * np.sin(n * x) / (n * x) * np.cos((n - 1) * x) * np.cos(x)
+    response["Analytical"] = Decimal(2 * Q * n * float(k_Sr) * h * float(L) * np.sin(n * x) / (n * x) * np.cos((n - 1) * x) * np.cos(x))
+    # The atoms fall in the default field of the wrapper, DEFAULT_G.
+    response["Final velocity"] = initial_velocity - 2 * Q * DEFAULT_G * T
 
-    assert abs(- kick * float(response) / analytical_response - 1) < 1e-6
+    return response
+
+
+''' Absolute gravitational wave response of a gradiometer, set up as in Fig. 3 of Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers", doi:10.48550/arXiv.2609.01227:
+Sr clock transition (698 nm), Q = 5 diamonds, n = 1, T = 0.5 s, f = 1 Hz, both ensembles separated by L = 69.3274 m. The strain h sin(w t + pi/2) gives the full response on resonance,
+2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Both light directions give the same magnitude, the response has the opposite sign of the momentum transfer.
+The sum of the propagation, separation and kick phase agrees with the formula to 5e-12 (light up) and 5e-11 (light down) with 100 time steps, to 8e-12 and 6e-11 with 1000 time steps.
+Their split is bookkeeping:
+- The kick phase does not see the wave, since the imprinted phase is the laser phase at the emission.
+- The separation phase carries the part s v_end / (n c) of the response (s = +1 for light up, -1 for light down; v_end = v0 - 2 Q g T is the velocity at the last pulse, about - v0).
+  Measured to 4e-8 (light up) and 2.3e-7 (light down), 1.6e-6 for n = 3 (see test_gradiometer_gravitational_wave_response_with_lmt_matches_analytical_formula).
+- The propagation phase carries the rest.
+Note (previous version): The test compared the propagation phase alone with the formula (tolerance 1e-6). Its deviation of 8e-8 was the part v_end / c of the separation phase. '''
+@pytest.mark.parametrize("direction, kick", [("Up", 1), ("Down", -1)])
+def test_gradiometer_gravitational_wave_response_matches_analytical_formula(direction, kick):
+    n = 1
+    response = gradiometer_gravitational_wave_response(
+        direction = direction,
+        kick = kick,
+        n = n
+    )
+    total_response = response["Propagation"] + response["Separation"] + response["Kick"]
+
+    assert relative_deviation(value = - kick * total_response, reference = response["Analytical"]) < 2 * 10 ** -10
+    assert abs(response["Kick"]) < Decimal(10) ** -30
+    assert relative_deviation(value = response["Separation"], reference = kick * response["Final velocity"] / (n * c) * total_response) < 10 ** -6
+
+
+''' Gravitational wave response of a single clock MZI (6.8 GHz transition, Q diamonds with T = 1 / 2f, launched with Q g T from z = 0, lasers at z = -1 m and z = 101 m), as in Fig. 6 of
+Werner, Alibabaei and Gaaloul, doi:10.48550/arXiv.2609.01227. To leading order, the strain h sin(w t + pi/2) stretches the light path from the emitting laser to the atom at the pulse i (time t_i, height z_i)
+by h |z_i - z_laser| / 2. With the weights c_i = -1 of the first and the last pulse and c_i = 2 (-1)^(i + 1) of the pulses in between, this gives the estimate
+    - k / 2 sum_i c_i |z_i - z_laser| h sin(w t_i + pi/2).
+Measured deviation: 6e-9 (light up) and 1.6e-9 (light down) at 1 Hz (Q = 5), 5.8e-9 and 1.7e-9 at 8 Hz (Q = 42). The remaining difference is the same for both light directions,
+1.8e-11 rad at 1 Hz and 1.6e-10 rad at 8 Hz.
+The response depends on the position of the emitting laser: Light up starts at the lower laser (z = -1 m), light down at the upper laser (z = 101 m), far from the atoms.
+With light down, the response is 3.8 times (1 Hz) and 3.3 times (8 Hz) larger. '''
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+@pytest.mark.parametrize("f, Q", [(1, 5), pytest.param(8, 42, marks = pytest.mark.slow)])
+def test_single_clock_mzi_gravitational_wave_response_matches_leading_order_estimate(f, Q, direction):
+    T = 1 / Decimal(2 * f)
+    h = 10 ** -7
+    lower_laser_height = Decimal(-1)
+    baseline = Decimal(102)
+    initial_velocity = DEFAULT_G * Q * T
+    settings: dict[str, Any] = dict(
+        interferometer = create_MZI(
+            time = T,
+            diamonds = Q,
+            N_LMT = 1,
+            k_eff = k_clock,
+            lower_laser_height = lower_laser_height,
+            baseline = baseline,
+            direction = direction
+        ),
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True,
+        include_internal_state_changes = True
+    )
+    response = total_phase(gw = GravWave(frequency = f, strain = h), **settings) - total_phase(**settings)
+
+    if direction == "Up":
+        laser_height = lower_laser_height
+
+    else:
+        laser_height = lower_laser_height + baseline
+
+    estimate = Decimal(0)
+    for i in range(2 * Q + 1):
+        t = i * T
+        z = initial_velocity * t - DEFAULT_G * t ** 2 / 2
+        if i == 0 or i == 2 * Q:
+            weight = -1
+
+        else:
+            weight = 2 * (-1) ** (i + 1)
+
+        estimate += weight * abs(z - laser_height) * Decimal(h) * Decimal(np.sin(2 * np.pi * f * float(t) + np.pi / 2))
+
+    estimate = - k_clock * estimate / 2
+
+    assert relative_deviation(value = response, reference = estimate) < 10 ** -8
 
 
 ''' The GGN phases are drawn from the seed of the GGN_Noise_Model, so the same seed has to give the same noise realization. '''
@@ -2339,6 +2436,115 @@ def test_gradiometer_in_homogeneous_field_vanishes():
     )
 
     assert abs(differential_phase) < Decimal("1e-20")
+
+
+''' Single photon gradiometer (upper minus lower ensemble, separated by L, launched with v0 = Q g T) in a homogeneous field with the FSL. The imprinted phase is the laser phase at the emission,
+and in a homogeneous field both ensembles fall in the same way (equivalence principle), so the gradiometer phase vanishes: With and without the Doppler chirp and for both light directions.
+Measured below 1e-16 rad for the Sr clock transition (698 nm) and the 6.8 GHz transition, Q = 1 and 5, L = 10 m and 69.3 m. The FSL requires the internal states, so they are included.
+The kick phase vanishes for each ensemble. The propagation and the separation phase do not vanish separately, they carry U = Q k L g^2 T^2 / c^2 with opposite signs
+(s = 1 for light up, -1 for light down): The separation phase is - s U without and + s U with the Doppler chirp (measured to 1.6e-7), and the propagation phase is the opposite.
+Note (previous version): Before the laser was tuned to one frequency per pulse and the phase of the light was imprinted in single photon pulses, the gradiometer phase was - W
+with W = U v_rec / (g T), with the Doppler chirp - 5 s U + W, both in the kick phase. Only the gradiometer without the FSL was tested. '''
+@pytest.mark.parametrize("include_Doppler", [False, True])
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+@pytest.mark.parametrize("k, Q, L", [(k_Sr, 1, Decimal(10)), (k_clock, 1, Decimal(10)), (k_Sr, 5, Decimal("69.336"))])
+def test_single_photon_gradiometer_in_homogeneous_field_vanishes_with_fsl(k, Q, L, direction, include_Doppler):
+    T = Decimal("0.5")
+    initial_velocity = DEFAULT_G * Q * T
+    U = Q * k * L * DEFAULT_G ** 2 * T ** 2 / c ** 2
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
+    # The upper laser lies 20 m above the apex v0^2 / 2g = Q^2 g T^2 / 2 of the upper ensemble.
+    interferometer = create_MZI(
+        time = T,
+        diamonds = Q,
+        N_LMT = 1,
+        k_eff = k,
+        lower_laser_height = -1,
+        baseline = L + Q ** 2 * DEFAULT_G * T ** 2 / 2 + 20,
+        direction = direction
+    )
+    phases = list[list[Decimal]]()
+    for height in (L, Decimal(0)):
+        phases.append(numerical_phases(
+            interferometer = interferometer,
+            initial_height = height,
+            initial_velocity = initial_velocity,
+            gravity_model = "homogeneous",
+            include_FSL_contribution = True,
+            include_Doppler_effect = include_Doppler,
+            include_internal_state_changes = True
+        ))
+    propagation = phases[0][0] - phases[1][0]
+    separation = phases[0][1] - phases[1][1]
+    kick = phases[0][2] - phases[1][2]
+
+    if include_Doppler:
+        expected_separation = s * U
+
+    else:
+        expected_separation = - s * U
+
+    assert abs(propagation + separation + kick) < Decimal(10) ** -15
+    assert abs(kick) < Decimal(10) ** -30
+    assert relative_deviation(value = separation, reference = expected_separation) < 10 ** -6
+
+
+''' Gravity gradient term of the single photon gradiometer (Sr clock transition, upper minus lower ensemble, separated by L, launched with v0 = Q g T), as in Eq. (18) of the revised version of
+Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers", doi:10.48550/arXiv.2609.01227:
+    s Q k Gamma L T^2 - Q k Gamma T^2 (L / c) (7 Q g T - 4 v0)
+with s = 1 for light up, -1 for light down. The gradient term is the gradiometer phase in the constant gradient minus the one in the homogeneous field, so the homogeneous offset drops out.
+The first term, without the FSL, agrees to 5e-7 (Q = 1, L = 10 m) and 1.3e-5 (Q = 5, L = 69.3 m). The second term is the FSL part (gradient term with minus without the FSL).
+As in the check of the paper, without the Doppler chirp.
+Measured deviation of the FSL part from Eq. (18): -6.7e-4 (light up) and +6.7e-4 (light down) for Q = 1, -1.6e-4 and +1.1e-4 for Q = 5.
+The part that changes its sign with the light direction is about the recoil, v_rec / (2 Q g T) (6.7e-4 for Q = 1, 1.3e-4 for Q = 5), which Eq. (18) leaves out.
+The paper states an agreement to 1e-3. '''
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+@pytest.mark.parametrize("Q, L", [(1, Decimal(10)), (5, Decimal("69.336"))])
+def test_gradiometer_finite_speed_of_light_gradient_term_matches_eq_18(Q, L, direction):
+    T = Decimal("0.5")
+    initial_velocity = DEFAULT_G * Q * T
+    if direction == "Up":
+        s = 1
+
+    else:
+        s = -1
+
+    interferometer = create_MZI(
+        time = T,
+        diamonds = Q,
+        N_LMT = 1,
+        k_eff = k_Sr,
+        lower_laser_height = -1,
+        baseline = L + 50,
+        direction = direction
+    )
+
+    gradient_term = dict[bool, Decimal]()
+    for include_FSL in (False, True):
+        settings: dict[str, Any] = dict(
+            interferometer = interferometer,
+            initial_velocity = initial_velocity,
+            include_FSL_contribution = include_FSL,
+            include_internal_state_changes = True
+        )
+        gradiometer_phase = dict[str, Decimal]()
+        for gravity_model in ("constant gradient", "homogeneous"):
+            upper = total_phase(initial_height = L, gravity_model = gravity_model, **settings)
+            lower = total_phase(initial_height = 0, gravity_model = gravity_model, **settings)
+            gradiometer_phase[gravity_model] = upper - lower
+
+        gradient_term[include_FSL] = gradiometer_phase["constant gradient"] - gradiometer_phase["homogeneous"]
+
+    leading_term = s * Q * k_Sr * DEFAULT_GRAVITY_GRADIENT * L * T ** 2
+    fsl_term = - Q * k_Sr * DEFAULT_GRAVITY_GRADIENT * T ** 2 * (L / c) * (7 * Q * DEFAULT_G * T - 4 * initial_velocity)
+
+    assert relative_deviation(value = gradient_term[False], reference = leading_term) < 10 ** -4
+    assert relative_deviation(value = gradient_term[True] - gradient_term[False], reference = fsl_term) < 10 ** -3
 
 
 ''' The wrappers pass time_discretization on, so that the convergence can be checked for differential measurements as well:
