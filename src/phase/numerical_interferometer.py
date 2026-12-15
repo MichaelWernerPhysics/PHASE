@@ -1114,6 +1114,62 @@ def numerical_phases(
         else:
             return direction_sign(pulse = pulse) * momentum_transfer * noise_laser_1
 
+    def laser_carrier_phase(
+        arm: str,  # "upper" or "lower"
+        pulse: int,  # Index of the laser pulse (negative indices count from the last pulse).
+        emission_time: Decimal,  # Emission time of the pulse (laser 1 for two-photon pulses).
+    ) -> Decimal:
+
+        """ Laser phase of the carrier that the light of a pulse carries from its emission to the arm (without noise, see laser_phase_noise_kick).
+        The lasers run continuously: The carrier with the frequency w has the phase - w t at the time t, zero at t = 0. The frequency is the one of the light of the pulse, w = k c for
+        single photon pulses and the difference w_1 - w_2 = (k_1 - k_2) c of both beams for two-photon pulses. Both lasers of a single photon interferometer share the carrier phase
+        (e.g. phase locked lasers). The Doppler tuning of the pulse (doppler_shift_pulse) and the detuning are offsets of the frequency, which start with zero phase at each emission, as for
+        a frequency that is set anew for every pulse. A phase continuous chirp of the Doppler tuning would instead cancel the gravity signal - k g T^2, as in a chirped gravimeter.
+        Only the photon that changes the internal state carries the carrier phase: s p_1 (- w t_emission) for a single photon pulse (see single_photon_spatial_kick_phase),
+        p (- (w_1 - w_2) t_emission) for a Raman pulse (absorption from laser 1, stimulated emission into laser 2 for p > 0, see laser_phase_noise_kick).
+        The momentum transfer only enters with its sign, since each photon carries the phase of its laser once, also with a detuning. An LMT pair absorbs from one laser and emits into
+        the other one, so its carrier phases cancel. With the finite speed of light, every photon changes the internal state (see split_lmt_pulses).
+        The carrier phase is the counterpart of the internal energy hbar w_0 of the excited state (w_0 = clock_frequency) in the propagation phase (see action_per_mass): For w = w_0,
+        both cancel for any timing of the pulses, also in an open interferometer (T_1 != T_2). Without include_internal_state_changes, the propagation phase leaves out the internal energy
+        (rotating frame), and so does the laser phase here.
+        A Raman pulse with the beams [k / 2, k / 2] has w_1 = w_2 and is therefore off resonance by w_0: An open Raman interferometer keeps w_0 (T_2 - T_1). A resonant pair needs
+        k_1 - k_2 = w_0 / c.
+        Note (previous version): The laser phase at the emission was set to zero for every pulse. An interferometer whose emission times, counted + for absorption and - for
+        stimulated emission, did not add up to the same on both arms kept the internal phase of the excited state: A clock MZI with the pulse separations T_1 and T_2 got w_0 (T_2 - T_1)
+        (4e4 rad for 1 us), with and without the finite speed of light. """
+
+        if not include_internal_state_changes:
+            return Decimal(0)
+
+        pulse_number = pulse % len(interaction_type)
+
+        if arm == "upper":
+            momentum_transfer = trans_momentum_upper_path[pulse_number]
+            internal_states = internal_state_upper_path
+
+        else:
+            momentum_transfer = trans_momentum_lower_path[pulse_number]
+            internal_states = internal_state_lower_path
+
+        """ Only a change of the internal state carries the carrier phase. """
+        if momentum_transfer == 0 or internal_states[pulse_number] == internal_states[pulse_number + 1]:
+            return Decimal(0)
+
+        if momentum_transfer > 0:
+            kick_sign = 1
+
+        else:
+            kick_sign = -1
+
+        if interaction_type[pulse_number] == "Two_Photon":
+            """ Raman pulse: p (phi_1 - phi_2) with the carrier phases phi_i = - w_i t of both beams at the emission of laser 1. The later emission of laser 2 (with the finite speed of light)
+            is in the temporal kick phase, which lets laser 2 evolve with w_2 from the emission of laser 1 to its own emission. """
+            return - kick_sign * (k_vector_1 - k_vector_2) * c * emission_time
+
+        else:
+            """ Single photon pulse: Absorption (s p_1 > 0) imprints + phi, stimulated emission (s p_1 < 0) imprints - phi, with phi = - w t_emission. """
+            return - direction_sign(pulse = pulse_number) * kick_sign * k_effective * c * emission_time
+
     def laser_reference_height(pulse: int) -> Decimal:
 
         """ Height the laser phase of the pulse refers to: The light carries the phase of the laser that emits it, i.e. the spatial kick phase is k (z - z_reference).
@@ -1197,12 +1253,12 @@ def numerical_phases(
 
         """ Temporal part - s p_1 w_i (t - t_emission) of the laser phase imprinted by the photon that changes the internal state (see single_photon_spatial_kick_phase), with w_i = k_i c.
         The time since the emission of the pulse is the photon travel time s (z - z_laser) / c from the laser to the interaction height z, taken from the same height as the spatial part.
-        Both parts therefore cancel: The imprinted phase is the phase of the laser at the emission, which is common to both arms and set to zero here. The kick phase of the state changing
-        photon is zero, and the signal comes from the different times both arms spend in the excited state (propagation phase). A gravitational wave changes the arrival times of the light
-        (and hence the time in the excited state), but not the laser phase that the light carries from its emission to the atom. The LMT pairs keep their laser phase k z per photon momentum.
-        NOTE: The laser phase at the emission is set to zero for every pulse, i.e. it does not evolve as - w t_emission between the pulses. It cancels between the arms if the emission times,
-        counted + for absorption and - for stimulated emission, add up to the same on both arms, as in a symmetric clock MZI and in the split pulses of split_lmt_pulses. Otherwise the internal
-        phase of the excited state remains, which a continuous laser on resonance would cancel: A clock MZI with the pulse separations T_1 and T_2 gets w_0 (T_2 - T_1) (4e4 rad for 1 us).
+        Both parts therefore cancel: The imprinted phase is the phase of the laser at the emission, - w t_emission of the carrier (see laser_carrier_phase), which does not depend on
+        the trajectory of the arm. The signal comes from the different times both arms spend in the excited state (propagation phase), whose internal phase the carrier phases of the
+        emissions cancel for w = w_0. A gravitational wave changes the arrival times of the light (and hence the time in the excited state), but not the laser phase that the light carries
+        from its emission to the atom. The LMT pairs keep their laser phase k z per photon momentum.
+        Note (previous version): The laser phase at the emission was set to zero for every pulse, i.e. it did not evolve as - w t_emission between the pulses. A clock MZI with the pulse
+        separations T_1 and T_2 then got w_0 (T_2 - T_1) (4e4 rad for 1 us).
         Note (previous version): The spatial part used k without the first order Doppler shift and with the mass of the excited state, s.t. both parts only cancelled up to these terms. """
 
         pulse_number = pulse % len(interaction_type)
@@ -1276,6 +1332,9 @@ def numerical_phases(
     upper_temporal_kick_phase_list = list()
     lower_spatial_kick_phase_list = list()
     lower_temporal_kick_phase_list = list()
+
+    """ Carrier phase of the lasers at the emissions, upper minus lower arm (see laser_carrier_phase). It is part of the kick phase, with and without the finite speed of light. """
+    laser_carrier_kick_phase = Decimal(0)
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ First laser propagation ~~~
@@ -1482,6 +1541,18 @@ def numerical_phases(
             travel_time_laser_1 = relative_time_counter,
             interaction_height = first_interaction_height
         )
+
+    """ Carrier phase of the laser at the emission, see laser_carrier_phase. Both arms share the first pulse and its emission time. """
+    laser_carrier_kick_phase += laser_carrier_phase(
+        arm = "upper",
+        pulse = 0,
+        emission_time = first_emission_time
+    )
+    laser_carrier_kick_phase += - laser_carrier_phase(
+        arm = "lower",
+        pulse = 0,
+        emission_time = first_emission_time
+    )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Imprinted Laser Phase ~~~~
@@ -2116,6 +2187,13 @@ def numerical_phases(
                 interaction_height = next_interaction_height_upper
             )
 
+        """ Carrier phase of the laser at the emission, see laser_carrier_phase. """
+        laser_carrier_kick_phase += laser_carrier_phase(
+            arm = "upper",
+            pulse = index + 1,
+            emission_time = emission_time_upper
+        )
+
         """
         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         ~~~ Setback everything to calculate the lower path independently now. ~~~
@@ -2316,6 +2394,13 @@ def numerical_phases(
                 travel_time_laser_1 = relative_time_counter_lower_path,
                 interaction_height = next_interaction_height_lower
             )
+
+        """ Carrier phase of the laser at the emission, see laser_carrier_phase. """
+        laser_carrier_kick_phase += - laser_carrier_phase(
+            arm = "lower",
+            pulse = index + 1,
+            emission_time = emission_time_lower
+        )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         # ~~~ Imprinted Laser Phase ~~~~
@@ -3035,6 +3120,13 @@ def numerical_phases(
             interaction_height = last_interaction_height_upper
         )
 
+    """ Carrier phase of the laser at the emission, see laser_carrier_phase. """
+    laser_carrier_kick_phase += laser_carrier_phase(
+        arm = "upper",
+        pulse = -1,
+        emission_time = emission_time_upper
+    )
+
     """
     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     ~~~ Setback everything to calculate the lower path independently now. ~~~
@@ -3255,6 +3347,13 @@ def numerical_phases(
             travel_time_laser_1 = relative_time_counter_lower_path,
             interaction_height = last_interaction_height_lower
         )
+
+    """ Carrier phase of the laser at the emission, see laser_carrier_phase. """
+    laser_carrier_kick_phase += - laser_carrier_phase(
+        arm = "lower",
+        pulse = -1,
+        emission_time = emission_time_lower
+    )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Imprinted Laser Phase ~~~~
@@ -3593,7 +3692,9 @@ def numerical_phases(
     # Final spatial kick phase
     spatial_kick_phase = sum(upper_spatial_kick_phase_list) - sum(lower_spatial_kick_phase_list)
 
-    full_kick_phase = spatial_kick_phase + temporal_kick_phase + kick_phase_jitter
+    """ The kick phase also holds the carrier phase of the lasers at the emissions (laser_carrier_kick_phase, see laser_carrier_phase).
+    Note (previous version): It was spatial_kick_phase + temporal_kick_phase + kick_phase_jitter, i.e. the laser phase at each emission was zero. """
+    full_kick_phase = spatial_kick_phase + temporal_kick_phase + laser_carrier_kick_phase + kick_phase_jitter
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Separation phase ~~~

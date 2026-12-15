@@ -1930,6 +1930,222 @@ def test_two_photon_laser_phase_noise_needs_both_lasers():
         )
 
 
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+# ~~~ Laser carrier phase: open interferometers (T_1 != T_2) ~~~
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+def open_mzi(
+        T_1: Decimal,
+        T_2: Decimal,
+        pulse_type: str,
+        k_vector: Decimal | list[Decimal],
+        kick: int = 1,
+        n: int = 1
+    ) -> Interferometer:
+
+    """ MZI with the pulse separations T_1 and T_2 and n photon momenta per beam splitter, open for T_1 != T_2. kick = 1 kicks the first arm up, kick = -1 down.
+    Single photon pulses travel along the kick (light "Up" for kick = 1, "Down" for kick = -1), s.t. the first pulse is an absorption. Raman pulses and single photon pulses
+    (odd n) bring the kicked arm into the excited state, Bragg pulses keep the ground state. """
+    if pulse_type == "Single_Photon":
+        if kick == 1:
+            direction: str | None = "Up"
+
+        else:
+            direction = "Down"
+
+    else:
+        direction = None
+
+    if pulse_type == "Bragg":
+        upper_internal_state = ["g"] * 4
+        lower_internal_state = ["g"] * 4
+
+    else:
+        upper_internal_state = ["g", "e", "g", "g"]
+        lower_internal_state = ["g", "g", "e", "g"]
+
+    return Interferometer(
+        name = "Open MZI",
+        time_intervals = [T_1, T_2],
+        upper_momentum = [0, kick * n, 0, 0],
+        lower_momentum = [0, 0, kick * n, 0],
+        upper_internal_state = upper_internal_state,
+        lower_internal_state = lower_internal_state,
+        pulses = light_pulses(
+            number = 3,
+            type = pulse_type,
+            k_vector = k_vector,
+            direction = direction
+        ),
+        lower_laser_height = -1,
+        baseline = 12
+    )
+
+
+def phase_change_by_opening(
+        pulse_type: str,
+        k_vector: Decimal | list[Decimal],
+        open_time: Decimal,
+        include_FSL: bool,
+        include_internal_state_changes: bool,
+        kick: int = 1,
+        n: int = 1
+    ) -> Decimal:
+
+    """ Change of the total phase when the second pulse separation grows from T = 1 s to T + open_time (launch with 10 m/s from z = 0, the Doppler effect together with the FSL). """
+    closed_phase = total_phase(
+        interferometer = open_mzi(
+            T_1 = Decimal(1),
+            T_2 = Decimal(1),
+            pulse_type = pulse_type,
+            k_vector = k_vector,
+            kick = kick,
+            n = n
+        ),
+        include_FSL_contribution = include_FSL,
+        include_Doppler_effect = include_FSL,
+        include_internal_state_changes = include_internal_state_changes
+    )
+    open_phase = total_phase(
+        interferometer = open_mzi(
+            T_1 = Decimal(1),
+            T_2 = Decimal(1) + open_time,
+            pulse_type = pulse_type,
+            k_vector = k_vector,
+            kick = kick,
+            n = n
+        ),
+        include_FSL_contribution = include_FSL,
+        include_Doppler_effect = include_FSL,
+        include_internal_state_changes = include_internal_state_changes
+    )
+
+    return open_phase - closed_phase
+
+
+''' The laser runs continuously and its carrier accumulates the phase - w t from t = 0 (see laser_carrier_phase). In an open clock MZI (pulse separations T and T + dT),
+the lower arm stays dT longer in the excited state and accumulates the internal phase - w_0 dT more. For a laser on resonance (k c = clock_frequency), the carrier phases of the
+emissions cancel it, as for the continuous laser of the literature: Antoine and Borde, Phys. Lett. A 306, 277 (2003), Eq. (19); Dubetsky, arXiv:1710.00020, Eq. (A10a);
+Wolf et al., Class. Quantum Grav. 28, 145017 (2011), Eq. (2.20), which gives (w_0 - w_L) (T_2 - T_1). Opening the clock MZI therefore changes the phase as it changes a Bragg MZI
+with the same k_eff, mass and kick direction (the kinematic term - k v dT, 1.4e-3 rad for 1 us). The remainder is the redshift and the time dilation of w_0 in the excited state,
+of the relative size (v^2 / 2 + g z) / c^2 ~ 1e-15 of w_0 dT (measured: up to 1e-14 with the split pulses of n = 3).
+Before, the laser phase was zero at every emission, and the clock MZI changed by w_0 dT more than the Bragg MZI (4.3e4 rad for 1 us). '''
+@pytest.mark.parametrize("open_time", [Decimal(10) ** -6, Decimal(10) ** -3])
+@pytest.mark.parametrize("include_FSL, n", [(False, 1), (True, 1), (True, 3)])
+@pytest.mark.parametrize("kick", [1, -1])
+def test_open_clock_mzi_has_no_internal_phase_with_a_laser_on_resonance(kick, include_FSL, n, open_time):
+    clock_frequency = k_clock * c
+
+    clock_change = phase_change_by_opening(
+        pulse_type = "Single_Photon",
+        k_vector = k_clock,
+        open_time = open_time,
+        include_FSL = include_FSL,
+        include_internal_state_changes = True,
+        kick = kick,
+        n = n
+    )
+    bragg_change = phase_change_by_opening(
+        pulse_type = "Bragg",
+        k_vector = [k_clock / 2, k_clock / 2],
+        open_time = open_time,
+        include_FSL = include_FSL,
+        include_internal_state_changes = False,
+        kick = kick,
+        n = n
+    )
+
+    assert abs(bragg_change) > 10 ** -4
+    assert abs(clock_change - bragg_change) / (clock_frequency * open_time) < 10 ** -13
+
+
+''' Raman pulses take the carrier w_1 - w_2 = (k_1 - k_2) c of both beams (see laser_carrier_phase). A resonant pair, k_1 - k_2 = clock_frequency / c with the same k_eff,
+cancels the internal phase of an open Raman MZI, as the clock laser does above (remainder 1.3e-15 of w_0 dT: redshift and time dilation, and the mass defect of the Raman kicks).
+The usual beams [k_eff / 2, k_eff / 2] have w_1 = w_2 and are off resonance by w_0: The open Raman MZI then keeps w_0 (T_2 - T_1), as Wolf et al., Class. Quantum Grav. 28,
+145017 (2011), Eq. (2.20) gives for w_L = 0. With the finite speed of light, opening the MZI also shifts the interaction heights and hence the light travel times, which changes
+the time in the excited state by ~ v dT / c (relative to w_0 dT: v / c = 3.2e-8 measured, not in Wolf's formula). '''
+@pytest.mark.parametrize("open_time", [Decimal(10) ** -6, Decimal(10) ** -3])
+@pytest.mark.parametrize("include_FSL", [False, True])
+def test_open_raman_mzi_has_no_internal_phase_only_with_a_resonant_pair(include_FSL, open_time):
+    clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
+    resonant_beams = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+    equal_beams = [k_raman / 2, k_raman / 2]
+
+    resonant_change = phase_change_by_opening(
+        pulse_type = "Raman",
+        k_vector = resonant_beams,
+        open_time = open_time,
+        include_FSL = include_FSL,
+        include_internal_state_changes = True
+    )
+    equal_beams_change = phase_change_by_opening(
+        pulse_type = "Raman",
+        k_vector = equal_beams,
+        open_time = open_time,
+        include_FSL = include_FSL,
+        include_internal_state_changes = True
+    )
+    bragg_change = phase_change_by_opening(
+        pulse_type = "Bragg",
+        k_vector = equal_beams,
+        open_time = open_time,
+        include_FSL = include_FSL,
+        include_internal_state_changes = False
+    )
+
+    assert abs(resonant_change - bragg_change) / (clock_frequency * open_time) < 10 ** -13
+    assert abs((equal_beams_change - bragg_change) / (clock_frequency * open_time) - 1) < 10 ** -7
+
+
+''' Without include_internal_state_changes, the propagation phase leaves out the internal energy of the excited state (rotating frame), and so does the laser phase:
+The carrier phase is not imprinted, and opening a clock MZI changes the phase as before the carrier phase was introduced, i.e. as for the Bragg MZI. '''
+def test_laser_carrier_phase_needs_internal_state_changes():
+    clock_change = phase_change_by_opening(
+        pulse_type = "Single_Photon",
+        k_vector = k_clock,
+        open_time = Decimal(10) ** -3,
+        include_FSL = False,
+        include_internal_state_changes = False
+    )
+    bragg_change = phase_change_by_opening(
+        pulse_type = "Bragg",
+        k_vector = [k_clock / 2, k_clock / 2],
+        open_time = Decimal(10) ** -3,
+        include_FSL = False,
+        include_internal_state_changes = False
+    )
+
+    assert abs(clock_change - bragg_change) < 10 ** -6
+
+
+''' The carrier phase refers to t = 0, but the phase of an MZI does not depend on this choice: Each arm absorbs once and emits once, s.t. the carrier phases of a time offset
+cancel on each arm, also in an open MZI. Its phase therefore does not depend on absolute_time_offset (here 1000 s, i.e. w_0 t = 4e13 rad per emission). '''
+@pytest.mark.parametrize("include_FSL", [False, True])
+def test_open_clock_mzi_does_not_depend_on_the_time_offset(include_FSL):
+    interferometer = open_mzi(
+        T_1 = Decimal(1),
+        T_2 = Decimal(1) + Decimal(10) ** -3,
+        pulse_type = "Single_Photon",
+        k_vector = k_clock
+    )
+
+    phase_without_offset = total_phase(
+        interferometer = interferometer,
+        include_FSL_contribution = include_FSL,
+        include_Doppler_effect = include_FSL,
+        include_internal_state_changes = True
+    )
+    phase_with_offset = total_phase(
+        interferometer = interferometer,
+        include_FSL_contribution = include_FSL,
+        include_Doppler_effect = include_FSL,
+        include_internal_state_changes = True,
+        absolute_time_offset = Decimal(1000)
+    )
+
+    assert abs(phase_with_offset - phase_without_offset) < 10 ** -20
+
+
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 # ~~~ Timing of both arms ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

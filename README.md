@@ -88,6 +88,10 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
 - **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
   two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
+- **Laser carrier phase:** The lasers run continuously. With `include_internal_state_changes = True`, the photon that changes the internal state carries the carrier phase - ω t of its emission time,
+  zero at t = 0, with ω = k c for single photon pulses and ω_1 - ω_2 = (k_1 - k_2) c for Raman pulses. The Doppler tuning and the detuning start with zero phase at each pulse.
+  For a laser on resonance, this cancels the internal phase of the excited state also in open interferometers (unequal pulse separations). Raman beams `[k_eff / 2, k_eff / 2]` are
+  off resonance by `clock_frequency` (ω_0), so an open Raman interferometer keeps ω_0 (T_2 - T_1); a resonant pair has k_1 - k_2 = ω_0 / c.
 - **Accuracy:** PHASE evaluates the phases with 45 significant digits, also in worker threads, and leaves your `Decimal` context unchanged.
   Your own arithmetic on the results runs at your precision (28 digits by default), and its rounding error is far below the discretization error.
   The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and

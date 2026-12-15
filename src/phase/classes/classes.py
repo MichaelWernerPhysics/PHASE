@@ -26,6 +26,9 @@ class LightPulse:
             type: str,
             # k-vector in 1/m, no default. Single photon pulses: the k-vector of the photon. Two-photon pulses: the k-vectors of both beams, [k_1, k_2] with k_eff = k_1 + k_2,
             # e.g. [k / 2, k / 2] with k = 4 pi / 780 nm for the Raman transition of Rubidium. For single photon pulses with the finite speed of light, k c has to equal the clock_frequency of the Interferometer.
+            # The k-vector also sets the frequency of the light, w = k c (single photon) and w_1 - w_2 = (k_1 - k_2) c (two-photon). With include_internal_state_changes, the laser phase
+            # accumulates - w t (see laser_carrier_phase in numerical_interferometer.py): [k / 2, k / 2] is a Raman pair off resonance by the clock_frequency w_0, which an open
+            # interferometer (T_1 != T_2) shows as w_0 (T_2 - T_1). A resonant Raman pair has k_1 - k_2 = w_0 / c.
             k_vector: int | float | Decimal | list,
             # Propagation direction of the light of a single photon pulse: "Up" (emitted by the lower laser) or "Down" (emitted by the upper laser). Upper or lower case does not matter.
             # This is the direction of the light, not of the atomic kick: Absorption kicks the atom along the light, stimulated emission against it.
