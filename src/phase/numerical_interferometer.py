@@ -302,7 +302,8 @@ def validate_single_photon_pulses_with_fsl(
 ) -> None:
 
     """ With the finite speed of light, the laser phase of a single photon transition only depends on the emission time of the pulse: Along the light ray, the atom sees s k (z - z_laser) - w t = - w t_emission (w = k c).
-    The kick phase k z and the photon travel time cancel, and the signal comes from the different times both arms spend in the excited state (Graham et al. 2013, Hu et al. 2017).
+    The kick phase k z and the photon travel time cancel, and the signal comes from the different times both arms spend in the excited state
+    (Graham et al. 2013, doi:10.1103/PhysRevLett.110.171102; Hu et al. 2017, doi:10.1103/PhysRevLett.119.263601).
 
     Each photon of a single photon transition changes the internal state, by absorption (g -> e) or by stimulated emission (e -> g). An odd number of photon momenta therefore changes
     the internal state of an arm, an even number keeps it. This holds for one photon momentum as well. Photon momenta without a change of the internal state are Bragg pulses.

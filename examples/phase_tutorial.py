@@ -113,8 +113,8 @@ print(f"Trajectories saved to {OUTPUT_DIRECTORY / 'mzi_trajectories.png'}")
 # %% 2. Gravity gradient
 
 section("2. Gravity gradient")
-""" In the field g(z) = g - Gamma z, the phase gets the correction k Gamma T^2 (z0 + (v0 + v_rec / 2) T - 7/12 g T^2) (Peters et al., Metrologia 38, 25 (2001)),
-with the recoil velocity v_rec = hbar k_eff / m. It depends on the launch conditions: The atoms sample the gradient along their trajectory.
+""" In the field g(z) = g - Gamma z, the phase gets the correction k Gamma T^2 (z0 + (v0 + v_rec / 2) T - 7/12 g T^2) (Peters et al., Metrologia 38, 25 (2001),
+doi:10.1088/0026-1394/38/1/4), with the recoil velocity v_rec = hbar k_eff / m. It depends on the launch conditions: The atoms sample the gradient along their trajectory.
 The formula is first order in Gamma: The terms of order Gamma^2 T^2 make up the remaining deviation of ~1e-6. """
 
 gradient: dict[str, Any] = dict(gravity_model = "constant gradient")
@@ -212,7 +212,8 @@ print(f"Response to h = 1e-15: {float(response_1):.4e} rad, to h = 2e-15: {float
 
 section("8. Laser phase noise")
 """ The laser phase noise is white noise (default: 1 µrad/sqrt(Hz) between 0.1 Hz and 100 Hz, see set_white_phase_noise), represented by sinusoids with random phases.
-A single MZI picks it up. In a single photon gradiometer, both ensembles see the same laser pulses, so the noise cancels in the difference (Graham et al., PRL 110, 171102 (2013)). """
+A single MZI picks it up. In a single photon gradiometer, both ensembles see the same laser pulses, so the noise cancels in the difference
+(Graham et al., PRL 110, 171102 (2013), doi:10.1103/PhysRevLett.110.171102). """
 
 noisy_mzi = mach_zehnder(T = 1, k_vector = k_Sr, interaction_type = "Single_Photon", clock = True, clock_frequency = k_Sr * c)
 noisy_mzi.noise = ["Laser Phase"]

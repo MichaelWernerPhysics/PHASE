@@ -1101,8 +1101,8 @@ def test_only_kick_phase_survives_in_homogeneous_field():
 # ~~~ Correction terms ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-''' Gravity gradient Gamma = DEFAULT_GRAVITY_GRADIENT: phase = -k g T^2 + k Gamma T^2 (z0 + (v0 + v_rec / 2) T - 7/12 g T^2) (e.g. Peters et al., Metrologia 38, 25 (2001)).
-The formula is first order in Gamma. The terms of order Gamma^2 T^2 make up the remaining relative deviation of ~2e-6. '''
+''' Gravity gradient Gamma = DEFAULT_GRAVITY_GRADIENT: phase = -k g T^2 + k Gamma T^2 (z0 + (v0 + v_rec / 2) T - 7/12 g T^2) (e.g. Peters et al., Metrologia 38, 25 (2001),
+doi:10.1088/0026-1394/38/1/4). The formula is first order in Gamma. The terms of order Gamma^2 T^2 make up the remaining relative deviation of ~2e-6. '''
 @pytest.mark.parametrize("initial_height, initial_velocity", [(0, 10), (2, 8), (0, 0)])
 def test_gravity_gradient_correction(initial_height, initial_velocity):
     T = Decimal(1)
@@ -1124,8 +1124,8 @@ def test_phase_does_not_depend_on_mass_in_homogeneous_field():
     assert abs(light - heavy) < Decimal("1e-20")
 
 
-''' Recoil x gradient: The kicked arm is on average v_rec T / 2 higher, which adds hbar (N k)^2 Gamma T^3 / (2 m) to the gradient correction (Peters et al., Metrologia 38, 25 (2001)).
-Without FSL it is the only mass dependent term, i.e. the phase difference between Rb and a practically infinitely heavy atom.
+''' Recoil x gradient: The kicked arm is on average v_rec T / 2 higher, which adds hbar (N k)^2 Gamma T^3 / (2 m) to the gradient correction (Peters et al., Metrologia 38, 25 (2001),
+doi:10.1088/0026-1394/38/1/4). Without FSL it is the only mass dependent term, i.e. the phase difference between Rb and a practically infinitely heavy atom.
 The separation phase has to use the output velocities after the last pulse, also without detection time (otherwise it cancels the term exactly). '''
 @pytest.mark.parametrize("detection_time", [Decimal(0), Decimal("0.01")])
 def test_recoil_gravity_gradient_term(detection_time: Decimal) -> None:
@@ -2122,8 +2122,9 @@ def phase_change_by_opening(
 
 ''' The laser runs continuously and its carrier accumulates the phase - w t from t = 0 (see laser_carrier_phase). In an open clock MZI (pulse separations T and T + dT),
 the lower arm stays dT longer in the excited state and accumulates the internal phase - w_0 dT more. For a laser on resonance (k c = clock_frequency), the carrier phases of the
-emissions cancel it, as for the continuous laser of the literature: Antoine and Borde, Phys. Lett. A 306, 277 (2003), Eq. (19); Dubetsky, arXiv:1710.00020, Eq. (A10a);
-Wolf et al., Class. Quantum Grav. 28, 145017 (2011), Eq. (2.20), which gives (w_0 - w_L) (T_2 - T_1). Opening the clock MZI therefore changes the phase as it changes a Bragg MZI
+emissions cancel it, as for the continuous laser of the literature: Antoine and Borde, Phys. Lett. A 306, 277 (2003), doi:10.1016/S0375-9601(02)01625-0, Eq. (19);
+Dubetsky, arXiv:1710.00020, doi:10.48550/arXiv.1710.00020, Eq. (A10a); Wolf et al., Class. Quantum Grav. 28, 145017 (2011), doi:10.1088/0264-9381/28/14/145017, Eq. (2.20),
+which gives (w_0 - w_L) (T_2 - T_1). Opening the clock MZI therefore changes the phase as it changes a Bragg MZI
 with the same k_eff, mass and kick direction (the kinematic term - k v dT, 1.4e-3 rad for 1 us). The remainder is the redshift and the time dilation of w_0 in the excited state,
 of the relative size (v^2 / 2 + g z) / c^2 ~ 1e-15 of w_0 dT (measured: up to 1e-14 with the split pulses of n = 3).
 Before, the laser phase was zero at every emission, and the clock MZI changed by w_0 dT more than the Bragg MZI (4.3e4 rad for 1 us). '''
@@ -2159,8 +2160,8 @@ def test_open_clock_mzi_has_no_internal_phase_with_a_laser_on_resonance(kick, in
 ''' Raman pulses take the carrier w_1 - w_2 = (k_1 - k_2) c of both beams (see laser_carrier_phase). A resonant pair, k_1 - k_2 = clock_frequency / c with the same k_eff,
 cancels the internal phase of an open Raman MZI, as the clock laser does above (remainder 1.3e-15 of w_0 dT: redshift and time dilation, and the mass defect of the Raman kicks).
 The usual beams [k_eff / 2, k_eff / 2] have w_1 = w_2 and are off resonance by w_0: The open Raman MZI then keeps w_0 (T_2 - T_1), as Wolf et al., Class. Quantum Grav. 28,
-145017 (2011), Eq. (2.20) gives for w_L = 0. With the finite speed of light, opening the MZI also shifts the interaction heights and hence the light travel times, which changes
-the time in the excited state by ~ v dT / c (relative to w_0 dT: v / c = 3.2e-8 measured, not in Wolf's formula). '''
+145017 (2011), doi:10.1088/0264-9381/28/14/145017, Eq. (2.20) gives for w_L = 0. With the finite speed of light, opening the MZI also shifts the interaction heights
+and hence the light travel times, which changes the time in the excited state by ~ v dT / c (relative to w_0 dT: v / c = 3.2e-8 measured, not in Wolf's formula). '''
 @pytest.mark.parametrize("open_time", [Decimal(10) ** -6, Decimal(10) ** -3])
 @pytest.mark.parametrize("include_FSL", [False, True])
 def test_open_raman_mzi_has_no_internal_phase_only_with_a_resonant_pair(include_FSL, open_time):

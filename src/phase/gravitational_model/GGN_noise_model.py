@@ -18,13 +18,15 @@ The seismic variants are driven by the Peterson New Low/High Noise Models (NLNM/
 (bowman_low_noise_pressure.csv and bowman_high_noise_pressure.csv).
 
 References:
-- J. Peterson, "Observations and modeling of seismic background noise", USGS Open-File Report 93-322 (1993).
-- L. Badurina, V. Gibson, C. McCabe and J. Mitchell, "Ultralight dark matter searches at the sub-Hz frontier with atom multigradiometry", Phys. Rev. D 107, 055002 (2023).
-- M. Reckermann et al., "Dual-species atom interferometry for axion dark matter", arXiv:2611.15874 (2026).
-- J. Carlton, V. Gibson, T. Kovachy, C. McCabe and J. Mitchell, "Characterizing atmospheric gravity gradient noise for vertical atom interferometers", Phys. Rev. D 111, 082003 (2025).
+- J. Peterson, "Observations and modeling of seismic background noise", USGS Open-File Report 93-322 (1993), doi:10.3133/ofr93322.
+- L. Badurina, V. Gibson, C. McCabe and J. Mitchell, "Ultralight dark matter searches at the sub-Hz frontier with atom multigradiometry", Phys. Rev. D 107, 055002 (2023),
+  doi:10.1103/PhysRevD.107.055002.
+- M. Reckermann et al., "Dual-species atom interferometry for axion dark matter", arXiv:2611.15874 (2026), doi:10.48550/arXiv.2611.15874.
+- J. Carlton, V. Gibson, T. Kovachy, C. McCabe and J. Mitchell, "Characterizing atmospheric gravity gradient noise for vertical atom interferometers", Phys. Rev. D 111, 082003 (2025),
+  doi:10.1103/PhysRevD.111.082003.
 - J. R. Bowman, G. E. Baker and M. Bahavar, "Ambient infrasound noise", Geophys. Res. Lett. 32 (2005), doi:10.1029/2005GL022486.
 - S. K. Kristoffersen, A. Le Pichon, P. Hupe and R. S. Matoza, "Updated global reference models of broadband coherent infrasound signals for atmospheric studies
-  and civilian applications", Earth Space Sci. 9, e2022EA002222 (2022). """
+  and civilian applications", Earth Space Sci. 9, e2022EA002222 (2022), doi:10.1029/2022EA002222. """
 
 # The pressure spectra are stored next to this file.
 DATA_DIRECTORY = Path(__file__).resolve().parent

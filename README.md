@@ -133,14 +133,14 @@ To cite the exact version you used, take its DOI from the [Zenodo record](https:
 
 ## References
 
-- J. Peterson, "Observations and modeling of seismic background noise", USGS Open-File Report 93-322 (1993): New Low/High Noise Models.
-- A. Peters, K. Y. Chung and S. Chu, "High-precision gravity measurements using atom interferometry", Metrologia 38, 25 (2001): gravity gradient terms.
-- P. W. Graham, J. M. Hogan, M. A. Kasevich and S. Rajendran, "New method for gravitational wave detection with atomic sensors", Phys. Rev. Lett. 110, 171102 (2013): single photon gradiometers.
-- L. Badurina, V. Gibson, C. McCabe and J. Mitchell, "Ultralight dark matter searches at the sub-Hz frontier with atom multigradiometry", Phys. Rev. D 107, 055002 (2023): seismic gravity gradient noise underground.
-- M. Reckermann et al., "Dual-species atom interferometry for axion dark matter", arXiv:2611.15874 (2026): seismic gravity gradient noise above ground and atmospheric gravity gradient noise (Appendix A.3).
-- J. Carlton, V. Gibson, T. Kovachy, C. McCabe and J. Mitchell, "Characterizing atmospheric gravity gradient noise for vertical atom interferometers", Phys. Rev. D 111, 082003 (2025): atmospheric gravity gradient noise.
-- J. R. Bowman, G. E. Baker and M. Bahavar, "Ambient infrasound noise", Geophys. Res. Lett. 32 (2005): infrasound pressure spectra.
-- S. K. Kristoffersen, A. Le Pichon, P. Hupe and R. S. Matoza, "Updated global reference models of broadband coherent infrasound signals for atmospheric studies and civilian applications", Earth Space Sci. 9, e2022EA002222 (2022).
+- J. Peterson, "Observations and modeling of seismic background noise", USGS Open-File Report 93-322 (1993), [10.3133/ofr93322](https://doi.org/10.3133/ofr93322): New Low/High Noise Models.
+- A. Peters, K. Y. Chung and S. Chu, "High-precision gravity measurements using atom interferometry", Metrologia 38, 25 (2001), [10.1088/0026-1394/38/1/4](https://doi.org/10.1088/0026-1394/38/1/4): gravity gradient terms.
+- P. W. Graham, J. M. Hogan, M. A. Kasevich and S. Rajendran, "New method for gravitational wave detection with atomic sensors", Phys. Rev. Lett. 110, 171102 (2013), [10.1103/PhysRevLett.110.171102](https://doi.org/10.1103/PhysRevLett.110.171102): single photon gradiometers.
+- L. Badurina, V. Gibson, C. McCabe and J. Mitchell, "Ultralight dark matter searches at the sub-Hz frontier with atom multigradiometry", Phys. Rev. D 107, 055002 (2023), [10.1103/PhysRevD.107.055002](https://doi.org/10.1103/PhysRevD.107.055002): seismic gravity gradient noise underground.
+- M. Reckermann et al., "Dual-species atom interferometry for axion dark matter", arXiv:2611.15874 (2026), [10.48550/arXiv.2611.15874](https://doi.org/10.48550/arXiv.2611.15874): seismic gravity gradient noise above ground and atmospheric gravity gradient noise (Appendix A.3).
+- J. Carlton, V. Gibson, T. Kovachy, C. McCabe and J. Mitchell, "Characterizing atmospheric gravity gradient noise for vertical atom interferometers", Phys. Rev. D 111, 082003 (2025), [10.1103/PhysRevD.111.082003](https://doi.org/10.1103/PhysRevD.111.082003): atmospheric gravity gradient noise.
+- J. R. Bowman, G. E. Baker and M. Bahavar, "Ambient infrasound noise", Geophys. Res. Lett. 32 (2005), [10.1029/2005GL022486](https://doi.org/10.1029/2005GL022486): infrasound pressure spectra.
+- S. K. Kristoffersen, A. Le Pichon, P. Hupe and R. S. Matoza, "Updated global reference models of broadband coherent infrasound signals for atmospheric studies and civilian applications", Earth Space Sci. 9, e2022EA002222 (2022), [10.1029/2022EA002222](https://doi.org/10.1029/2022EA002222).
 
 ## License
 

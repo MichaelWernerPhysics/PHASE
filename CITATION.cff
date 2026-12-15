@@ -28,13 +28,13 @@ authors:
 identifiers:
   - type: doi
     value: 10.25835/jnh3eryx
-    description: "Earlier version of PHASE, used in: Atom interferometers in weakly curved spacetimes using Bragg diffraction and Bloch oscillations (M. Werner and K. Hammerer, 2023)."
+    description: "Earlier version of PHASE, used in: Atom interferometers in weakly curved spacetimes using Bragg diffraction and Bloch oscillations (M. Werner et al., Phys. Rev. D 109, 022008 (2024), doi:10.1103/PhysRevD.109.022008)."
   - type: doi
     value: 10.25835/7d8kyoz3
-    description: "Earlier version of PHASE, used in: Local measurement scheme of gravitational curvature using atom interferometers (M. Werner and K. Hammerer, 2024)."
+    description: "Earlier version of PHASE, used in: Local measurement scheme of gravitational curvature using atom interferometers (M. Werner et al., Commun. Phys. 8, 463 (2025), doi:10.1038/s42005-025-02396-4)."
   - type: doi
     value: 10.25835/xce7b1vd
-    description: "Earlier version of PHASE, used in: Terrestrial gravitational wave detection with atom interferometers (M. Werner, A. Alibabaei and N. Gaaloul, 2026)."
+    description: "Earlier version of PHASE, used in: Terrestrial gravitational wave detection with atom interferometers (M. Werner, A. Alibabaei and N. Gaaloul, arXiv:2609.01227, 2026, doi:10.48550/arXiv.2609.01227)."
   - type: doi
     value: 10.25835/MHQX49EA
-    description: "Earlier version of PHASE, used in: Dual-species atom interferometry for axion dark matter (M. Reckermann et al., arXiv:2611.15874, 2026)."
+    description: "Earlier version of PHASE, used in: Dual-species atom interferometry for axion dark matter (M. Reckermann et al., arXiv:2611.15874, 2026, doi:10.48550/arXiv.2611.15874)."

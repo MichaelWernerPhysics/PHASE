@@ -149,7 +149,8 @@ def create_MZI(
         direction (str): Propagation direction of the light, "Up" (emitted by the lower laser, default) or "Down" (emitted by the upper laser).
             The absorption g -> e kicks the atom along the light and the stimulated emission e -> g against it. With "Down", the momentum transfers of the first pulse therefore point down.
             With an even N_LMT, the last pulse kicks an arm in g against this direction, so its light comes from the other laser.
-            The laser at the top in Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers" corresponds to "Down".
+            The laser at the top in Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers",
+            doi:10.48550/arXiv.2609.01227, corresponds to "Down".
             For the gradiometer of its Fig. 3, both directions give the same magnitude of the gravitational wave response (tests/test_numerical_interferometer.py).
     """
 
