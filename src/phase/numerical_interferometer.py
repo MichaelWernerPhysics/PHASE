@@ -1767,15 +1767,15 @@ def numerical_phases(
         upper_imprinted_temporal_phase = Decimal(0)
         lower_imprinted_temporal_phase = Decimal(0)
 
-        """ Denote the overall minus sign in the "temporal kick phase" here, since the phase of an EM field is given by ±kz - wt with w = |k|c. """
+        """ Denote the overall minus sign in the "temporal kick phase" here, since the phase of an EM field is given by +- k z - w t with w = |k| c. """
         if interaction_type[0] == "Two_Photon":
-            """ In this two-Photon case, both light fields need to be considered. """
+            """ In this two-photon case, both light fields need to be considered. """
 
             """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
             The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
             Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
             The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
-            For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore substracted from the atom.
+            For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
             If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles. """
 
             # ~~~~~~~~~~~~~~~~~~
