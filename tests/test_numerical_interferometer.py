@@ -590,6 +590,80 @@ def test_butterfly_measures_the_light_travel_time() -> None:
     assert relative_deviation(value = phase, reference = expected) < 1e-8
 
 
+''' Two-pulse sequences (no middle pulse) with the finite speed of light: The upper arm receives one photon momentum at the first pulse and gives it back at the second one.
+In the clock sequence (single photon pulses from the lower laser, a Ramsey sequence), the upper arm is excited from its first to its second interaction. Its kick phase holds the carrier
+phases of both emissions, w T (see laser_carrier_phase), and its propagation phase the clock phase - w (time in the excited state). Without the finite speed of light, the kick phase
+also holds the laser phase k (z_1 - z_2) of both pulses. With it, the kick phase is the carrier phase alone, and the time in the excited state grows by the light travel time of the
+second pulse minus the one of the first, (z_2 - z_1) / c, so the clock phase changes by - k (z_2 - z_1) instead (Graham et al. 2013, doi:10.1103/PhysRevLett.110.171102).
+For the Bragg sequence, the finite speed of light only adds small corrections.
+In both cases, the total phase with the finite speed of light and the Doppler effect equals the one without up to terms of order k z v / c (measured: 2e-6 to 7e-6 rad).
+If the light travel step of the last pulse was counted in the ground state, the clock phase would change by w (z_2 - z_laser) / c, i.e. by 150 to 870 rad here.
+Note (previous version): The light travel step of the last pulse took its internal state with the leftover loop index of the middle pulses. Without middle pulses,
+this index was out of range: Two-pulse sequences raised an IndexError with the finite speed of light. '''
+@pytest.mark.parametrize("T, initial_velocity", [
+    (Decimal("0.5"), Decimal(10)),
+    (Decimal("0.5"), Decimal(5)),
+    (Decimal(1), Decimal(10)),
+    (Decimal(1), Decimal(5)),
+])
+@pytest.mark.parametrize("interaction_type", ["Single_Photon", "Bragg"])
+def test_two_pulse_sequence_with_finite_speed_of_light(interaction_type, T, initial_velocity):
+    if interaction_type == "Single_Photon":
+        upper_internal_state = ["g", "e", "g"]
+        k_vector: Decimal | list[Decimal] = k_clock
+        direction: str | None = "Up"
+
+    else:
+        upper_internal_state = ["g", "g", "g"]
+        k_vector = [k_clock / 2, k_clock / 2]
+        direction = None
+
+    sequence = Interferometer(
+        name = "Two pulses",
+        time_intervals = [T],
+        upper_momentum = [0, 1, 0],
+        lower_momentum = [0, 0, 0],
+        upper_internal_state = upper_internal_state,
+        lower_internal_state = ["g", "g", "g"],
+        pulses = light_pulses(
+            number = 2,
+            type = interaction_type,
+            k_vector = k_vector,
+            direction = direction
+        )
+    )
+    phases_with_FSL = numerical_phases(
+        interferometer = sequence,
+        initial_height = 0,
+        initial_velocity = initial_velocity,
+        gravity_model = "homogeneous",
+        include_FSL_contribution = True,
+        include_Doppler_effect = True,
+        include_internal_state_changes = True
+    )
+
+    ''' The height list holds [height, time step, internal state] per step. The upper arm is the later arm at the last pulse (the light comes from below),
+    so with detection_time = 0 its list ends with the light travel step of the last pulse and the state directly after the pulse (time step 0).
+    The first entry is the light travel step of the first pulse, before the pulse. All steps in between are in the state between both pulses. '''
+    upper_heights = phases_with_FSL[3]
+    assert upper_heights[-1][1] == 0
+    assert upper_heights[-1][2] == upper_internal_state[2]
+    assert upper_heights[-2][1] > 0
+    assert upper_heights[0][2] == upper_internal_state[0]
+
+    for index in range(1, len(upper_heights) - 1):
+        assert upper_heights[index][2] == upper_internal_state[1]
+
+    phase_with_FSL = phases_with_FSL[0] + phases_with_FSL[1] + phases_with_FSL[2]
+    phase_without_FSL = total_phase(
+        interferometer = sequence,
+        initial_velocity = initial_velocity,
+        include_internal_state_changes = True
+    )
+
+    assert abs(phase_with_FSL - phase_without_FSL) < Decimal(10) ** -4
+
+
 ''' Multi-diamond clock interferometer from the GW analysis: Q diamonds in a homogeneous field give Q times the MZI phase, i.e. phase = -Q N k g T^2.
 The launch velocity v_0 = Q g T makes the fountain symmetric. For N > 1, each pulse is split into single photon pulses (see above).
 With an even N, both arms are in g between the pulses, and every pulse between the first and the last one takes one split pulse more (both arms need opposite kicks).

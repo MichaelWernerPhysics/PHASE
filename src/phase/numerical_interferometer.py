@@ -3497,6 +3497,13 @@ def numerical_phases(
             lower_imprinted_temporal_phase
         )
 
+        """ Light travel step of the last pulse: Both arms move for the light travel time to their interaction with the last pulse, in the state before the last pulse,
+        internal_state_upper_path[-2] / internal_state_lower_path[-2].
+
+        Note (previous version): The internal state was taken as internal_state_upper_path[index + 2] / internal_state_lower_path[index + 2], with index left over from the loop
+        of the middle pulses. With middle pulses, index + 2 = len(internal_state_upper_path) - 2, i.e. the same state [-2]. Without middle pulses (two pulses only),
+        the loop does not run and index was left over from an earlier loop over the pulses, s.t. index + 2 was out of range: With the finite speed of light,
+        two-pulse interferometers raised an IndexError. """
         upper_heights_numerics.append(
             [
                 atom_trajectory(
@@ -3512,7 +3519,7 @@ def numerical_phases(
                     test_mass = test_mass,
                 ),
                 travel_time_laser_1_upper,
-                internal_state_upper_path[index + 2],
+                internal_state_upper_path[-2],
             ]
         )
         upper_velocities_numerics.append(
@@ -3544,7 +3551,7 @@ def numerical_phases(
                     test_mass = test_mass,
                 ),
                 travel_time_laser_1_lower,
-                internal_state_lower_path[index + 2],
+                internal_state_lower_path[-2],
             ]
         )
         lower_velocities_numerics.append(
