@@ -1475,6 +1475,10 @@ def numerical_phases(
     # ~~~ First laser propagation ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+    """ First pulse: Before it, both arms are still one wave packet at initial_height. The light travel time from the emission to the atoms (FSL) gives the interaction time,
+    height and velocity, which are the same for both arms. Then the pulse imprints its laser phase, carrier phase and noise on each arm.
+    The kicks of both arms follow at the start of the first atom propagation. """
+
     """ This time counter starts at zero for the photon travel time calculation. It keeps track of the time the photon(s) need to reach the atom. """
     relative_time_counter = Decimal(0)
 
@@ -1483,13 +1487,13 @@ def numerical_phases(
 
     if include_FSL_contribution:
         """ Gravitational Wave Analysis:
-        The laser heights are altered due to the presence of a gravitational wave. This is essentially the stretch of the baseline. """
+        The laser heights are altered due to the presence of a gravitational wave: All heights are stretched by (1 + h(t) / 2), i.e. the baseline is stretched.
+        The atom is stretched as well (virtual_atomic_height). This height is only used to find the light travel time; the interaction height below is computed from initial_height. """
         current_lower_laser_height = lower_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
         current_upper_laser_height = upper_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
         virtual_atomic_height = initial_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
-        # if interaction_type[0] == "Two_Photon" or (interaction_type[0] == "Single_Photon" and trans_momentum_upper_path[0] > 0) or (interaction_type[0] == "Single_Photon" and trans_momentum_lower_path[0] > 0):
         if interaction_type[0] == "Two_Photon":
             """ To calculate the interaction times, one need to know the interaction process.
             If this is a two-photon process, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
@@ -1503,7 +1507,7 @@ def numerical_phases(
             abs_time_upper += delta_time
             abs_time_lower += delta_time
 
-            """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror. """
+            """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step of the flight time, no time discretization). """
             atom_height = atom_trajectory(
                 start_height = virtual_atomic_height,
                 start_velocity = initial_velocity,
@@ -1550,12 +1554,11 @@ def numerical_phases(
             abs_time_upper += delta_time
             abs_time_lower += delta_time
 
-        # elif interaction_type[0] == "Single_Photon" and (trans_momentum_upper_path[0] < 0 or trans_momentum_lower_path[0] < 0):
         elif interaction_type[0] == "Single_Photon":
             """ In a single photon process, the photon travels directly from the upper laser down to the atom or from the lower laser up to the atom, depending on the light direction of this pulse.
             Note that the light direction is not the direction of the atomic kick: Stimulated emission kicks the atom against the light. """
 
-            # No Photon bouncing, the photon only travels down to the atom
+            # No reflection at the mirror: The photon travels directly from its laser to the atom.
             atom_height = virtual_atomic_height
             atom_vel = initial_velocity
 
@@ -1599,8 +1602,7 @@ def numerical_phases(
                 raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         else:
-            """ No interaction happends with the upper path. There is no interaction process happening here. """
-            # There must be an error here, when there is no interaction process defined for the first pulse.
+            """ Unknown interaction type of the first pulse (neither "Two_Photon" nor "Single_Photon"). """
             raise ValueError("No interaction process defined for first pulse.")
 
         """ Now we know that the travel time of the photon(s) in the first beam splitter took relative_time_counter seconds.
@@ -1632,6 +1634,7 @@ def numerical_phases(
         )
 
     else:
+        # Without the finite speed of light, the first pulse interacts at the start of the sequence.
         first_interaction_height = initial_height
         first_interaction_velocity = initial_velocity
 
@@ -1643,6 +1646,7 @@ def numerical_phases(
     # ~~~ Laser Phase Noise First Beam Splitter ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+    # Noise contributions to the kick phase (upper minus lower arm) of all pulses: mirror jitter and laser phase noise.
     kick_phase_jitter = Decimal(0)
     if mirror_jitter_bool and interaction_type[0] == "Two_Photon":
         jitter = Decimal(
@@ -1712,7 +1716,11 @@ def numerical_phases(
         )
 
     else:
-        """ The first laser pulse will alter the (initial) velocity of the atoms depending on the path and is stored in the following variables. """
+        """ Two-photon pulse: momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity),
+        with the mass of the internal state after the pulse. Divided by hbar / m, it is the corrected wave number p k of the spatial kick phase below.
+        NOTE: The kick of the trajectories (see the first atom propagation) is p hbar k_eff / m instead (divided by 1 + clock_mass_gain in the excited state), without the
+        Doppler corrections - v^2 / (2 c^2) and recoil_frequency v / (k_eff c^2) of the phase (about 6e-16 relative for 10 m/s). Single photon pulses use the same momentum for both,
+        see single_photon_kick_velocity. """
         first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
             trans_momentum_upper_path[0]
             * doppler_and_mass_corrected_kick_velocity(
@@ -1729,7 +1737,7 @@ def numerical_phases(
             ).normalize()
         )
 
-        """ The first laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        """ The first laser pulse will imprint the spatial phase p k (z - z_reference) on the atoms, with the height measured from the laser, see laser_reference_height. """
         upper_spatial_kick_phase_list.append(
             (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
             * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
@@ -1747,7 +1755,10 @@ def numerical_phases(
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     if include_FSL_contribution:
-        """ Note that not all the following parameters are used for every interaction type. """
+        """ Light travel times, counted from the emission of the pulse. Only the two-photon pulses use them below.
+        travel_time_laser_1: flight of laser 1 from the upper laser down to the mirror and back up to the atom.
+        travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom.
+        travel_time_laser_2: delay of the emission of laser 2 after laser 1, s.t. both beams meet at the atom. """
         travel_time_laser_1 = relative_time_counter
         travel_time_laser_2_Doppler = (current_upper_laser_height - first_interaction_height) / c
         travel_time_laser_2 = travel_time_laser_1 - travel_time_laser_2_Doppler
@@ -1763,7 +1774,7 @@ def numerical_phases(
             """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
             The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
             Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift. See Eq. (33) in the manuscript.
+            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
             For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore substracted from the atom.
             If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles. """
 
@@ -1776,7 +1787,7 @@ def numerical_phases(
                 - trans_momentum_upper_path[0] * travel_time_laser_1 * k_vector_1 * (1 + doppler_shift) * c
             )
 
-            # Laser 2: Two contributions, one for the travel time down (no Doppler detuning) and one for the travel time up (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
             upper_imprinted_temporal_phase += (trans_momentum_upper_path[0] * travel_time_laser_2 * k_vector_2 * c)
             upper_imprinted_temporal_phase += (trans_momentum_upper_path[0] * travel_time_laser_2_Doppler * k_vector_2 * (1 - doppler_shift) * c)
 
@@ -1787,7 +1798,7 @@ def numerical_phases(
             # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
             lower_imprinted_temporal_phase += (- trans_momentum_lower_path[0] * travel_time_laser_1 * k_vector_1 * (1 + doppler_shift) * c)
 
-            # Laser 2: Two contributions, one for the travel time down (no Doppler detuning) and one for the travel time up (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
             lower_imprinted_temporal_phase += (trans_momentum_lower_path[0] * travel_time_laser_2 * k_vector_2 * c)
 
             lower_imprinted_temporal_phase += (trans_momentum_lower_path[0] * travel_time_laser_2_Doppler * k_vector_2 * (1 - doppler_shift) * c)
@@ -2577,7 +2588,7 @@ def numerical_phases(
                 ).normalize()
             )
 
-            """ The next laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+            """ The next laser pulse will imprint the spatial phase p k (z - z_reference) on the atoms, with the height measured from the laser, see laser_reference_height. """
             upper_spatial_kick_phase_list.append(
                 (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
                 * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
@@ -2624,7 +2635,7 @@ def numerical_phases(
                 """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
                 The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
                 Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-                The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift. See Eq. (33) in the manuscript.
+                The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
                 For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore substracted from the atom.
                 If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles. """
 
@@ -3529,7 +3540,7 @@ def numerical_phases(
             ).normalize()
         )
 
-        """ The last laser pulse will imprint a spatial phase on the atoms, which is given by Eq. (35), with the height measured from the laser, see laser_reference_height. """
+        """ The last laser pulse will imprint the spatial phase p k (z - z_reference) on the atoms, with the height measured from the laser, see laser_reference_height. """
         upper_spatial_kick_phase_list.append(
             (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
             * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
@@ -3569,7 +3580,7 @@ def numerical_phases(
             """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
             The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
             Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift. See Eq. (33) in the manuscript.
+            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
             For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore substracted from the atom.
             If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles. """
 
