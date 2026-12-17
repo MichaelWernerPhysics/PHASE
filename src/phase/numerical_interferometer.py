@@ -3563,7 +3563,8 @@ def numerical_phases(
         )
 
         # The absolute time counters already contain the photon travel time (see the photon timing of the last pulse above), as for the other pulses.
-        # Adding it a second time would let both arms end at different times for detection_time > 0, which the rest energy m c^2 of the internal states amplifies by m c^2 / hbar.
+        # Adding it a second time would let both arms end at different times for detection_time > 0. Both arms have to end at the same time, also since action_per_mass leaves out
+        # the constant rest energy - m c^2, which only cancels for equal end times (with a difference dt, it would add m c^2 dt / hbar).
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Last atom propagation ~~~
@@ -3730,15 +3731,29 @@ def numerical_phases(
 
     def lagrangian_per_mass(velocity: Decimal, potential: Decimal) -> Decimal:
 
-        """ L / m = v^2 / 2 - phi, with internal states also - c^2 (the rest energy). With only_tungsten, the kinetic energy is left out. """
-        kinetic_energy = Decimal(0) if only_tungsten else velocity ** 2 / 2
-        rest_energy = c ** 2 if include_internal_state_changes else Decimal(0)
-        return kinetic_energy - potential - rest_energy
+        """ L / m = v^2 / 2 - phi, without the rest energy (see action_per_mass). With only_tungsten, the kinetic energy is left out.
+        Note (previous version): With internal states, it also contained the rest energy - c^2. """
+        if only_tungsten:
+            kinetic_energy = Decimal(0)
+
+        else:
+            kinetic_energy = velocity ** 2 / 2
+
+        return kinetic_energy - potential
 
     def action_per_mass(heights: list[list]) -> Decimal:
 
         """ Action of an arm divided by the mass m of the ground state: the integral of the Lagrangian along the trajectory, with the mass m (1 + clock_mass_gain) in the excited state.
         This yields the phase - clock_frequency * (time in the excited state) and its redshift.
+
+        The rest energy (only with include_internal_state_changes): The full Lagrangian is L = - m c^2 + m (v^2 / 2 - phi) in the ground state and
+        L = m (1 + clock_mass_gain) (v^2 / 2 - phi - c^2) = - m c^2 + m (1 + clock_mass_gain) (v^2 / 2 - phi) - m clock_mass_gain c^2 in the excited state.
+        We leave out the constant - m c^2, which is the same in both states: Both arms end at the same time (see the detection), so it adds the same - c^2 * (total time) to both actions
+        and cancels in the propagation phase. It has no physical effect, but it is large: about - 4.5e17 m^2/s for 5 s, so the last of the 45 digits of the action sat at 1e-27 m^2/s,
+        i.e. 1e-27 / (hbar / m) = 1.4e-18 rad of propagation phase. Small signals were multiples of this step (e.g. the gravitational wave response of a clock gradiometer at h = 1e-27).
+        What remains is the extra rest energy - clock_mass_gain c^2 of the excited state (the clock phase), which we compute directly, not as the difference of two large numbers.
+        Its largest contribution is about clock_mass_gain c^2 * 2.5 s = 5e6 m^2/s, i.e. the rounding of the action is now about 1e-29 rad (in the 5 s of the gravitational wave gradiometer).
+        Note (previous version): The Lagrangian contained the full rest energy, - c^2 in the ground state and - c^2 (1 + clock_mass_gain) in the excited state.
 
         Each entry of the height list holds the state at the end of a time step, the arm starts at initial_height. Within a step, atom_trajectory moves the atom on the parabola
         z(t) = z_s + v_s t - a t^2 / 2 with the acceleration a = model_g(z_s), so the start velocity v_s follows from the heights at both ends of the step, also directly after a pulse.
@@ -3771,20 +3786,32 @@ def numerical_phases(
                 mid_potential = potential_energy_per_mass(height = mid_height, absolute_time = start_time + half_step)
                 end_potential = potential_energy_per_mass(height = end_height, absolute_time = start_time + step)
 
-                # The excited state has the mass m (1 + clock_mass_gain), i.e. L = m (1 + clock_mass_gain) (v^2 / 2 - phi - c^2). The action is divided by the ground state mass m,
-                # so the factor (1 + clock_mass_gain) remains. It is constant within a step, since the internal state only changes at the pulses.
-                mass_factor = 1 + clock_mass_gain if internal_state == "e" else Decimal(1)
+                # The excited state has the mass m (1 + clock_mass_gain), i.e. L = m (1 + clock_mass_gain) (v^2 / 2 - phi) - m clock_mass_gain c^2 without the constant - m c^2.
+                # The action is divided by the ground state mass m, so the factor (1 + clock_mass_gain) remains. It is constant within a step, since the internal state only changes at the pulses.
+                # Note (previous version): mass_factor = 1 + clock_mass_gain if internal_state == "e" else Decimal(1), with the full rest energy - c^2 in lagrangian_per_mass.
+                if internal_state == "e":
+                    mass_gain = clock_mass_gain
 
-                # Simpson's rule for the integral of L / m over the step of length h: h / 6 * (f(0) + 4 f(h / 2) + f(h)), with f(t) = v(t)^2 / 2 - phi(z(t)) (- c^2).
+                else:
+                    mass_gain = Decimal(0)
+
+                mass_factor = 1 + mass_gain
+
+                # Simpson's rule for the integral of L / m over the step of length h: h / 6 * (f(0) + 4 f(h / 2) + f(h)), with f(t) = v(t)^2 / 2 - phi(z(t)).
                 # The three nodes are the start (v_s, phi(z_s)), the middle (v_s - a h / 2, phi(z(h / 2))) and the end (v_s - a h, phi(z_e)) of the parabola.
                 # The rule is exact for polynomials up to degree 3: In a homogeneous field, f(t) is quadratic in t and the integral is exact for any step length.
                 # With a gravity gradient, - Gamma z^2 / 2 adds a term of degree 4, and the error per step is of order h^5.
                 # The former sum of L(end) * h, i.e. only the last node with the weight h, was first order in the time step.
+                # The extra rest energy of the excited state is constant within the step, so its integral is - mass_gain c^2 h.
                 action += mass_factor * step / 6 * (
                     lagrangian_per_mass(velocity = start_velocity, potential = start_potential)
                     + 4 * lagrangian_per_mass(velocity = start_velocity - acceleration * half_step, potential = mid_potential)
                     + lagrangian_per_mass(velocity = start_velocity - acceleration * step, potential = end_potential)
                 )
+
+                if include_internal_state_changes:
+                    action -= mass_gain * c ** 2 * step
+
                 start_potential = end_potential
 
             elif end_height != start_height:

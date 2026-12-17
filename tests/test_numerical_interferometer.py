@@ -415,8 +415,11 @@ def test_single_photon_lmt_measures_g(n, direction, initial_velocity):
 
 ''' Without the finite speed of light, the n photon momenta of a pulse are imprinted in a single instant. With an even n, all of them are LMT pairs (absorption from one laser,
 stimulated emission into the other one), whose laser phase k z refers to the middle between both lasers. The closing pulse of the clock MZI, whose light comes from the other laser
-(see mach_zehnder), therefore needs no correction, and the MZI measures g exactly. With the internal states, the rest energy adds terms of second order in v / c (1e-19).
-With the LMT pairs referred to the laser of the pulse, the closing pulse added n k baseline (3400 rad for n = 2). '''
+(see mach_zehnder), therefore needs no correction, and the MZI measures g exactly, also with the internal states (measured 1.6e-35).
+With the LMT pairs referred to the laser of the pulse, the closing pulse added n k baseline (3400 rad for n = 2).
+Note (previous version): With the internal states, the deviation was 1.2e-19 and the test allowed 1e-18. This was not a term of second order in v / c, as stated here, but the rounding
+of the rest energy - c^2 in the propagation phase, which action_per_mass leaves out now: The action of each arm, about - c^2 * 2 s = - 1.8e17 m^2/s, was summed up in about 2000 time steps,
+each rounded at 1e-27 m^2/s, i.e. 1.4e-18 rad, which added up to 3e-16 rad of the 2800 rad. With 60 instead of 45 digits, the previous version gave 1e-34 as well. '''
 @pytest.mark.parametrize("include_internal_state_changes", [False, True])
 @pytest.mark.parametrize("direction", ["Up", "Down"])
 @pytest.mark.parametrize("n", [2, 4])
@@ -440,11 +443,7 @@ def test_single_photon_lmt_with_an_even_n_measures_g_without_fsl(n, direction, i
     )
     g_measured = s * g_estimate(phase = phase, n = n, k = k_clock, T = 1)
 
-    if include_internal_state_changes:
-        assert relative_deviation(value = g_measured, reference = DEFAULT_G) < 10 ** -18
-
-    else:
-        assert relative_deviation(value = g_measured, reference = DEFAULT_G) < 10 ** -30
+    assert relative_deviation(value = g_measured, reference = DEFAULT_G) < 10 ** -30
 
 
 def test_two_photon_mzi_measures_g():
@@ -485,7 +484,9 @@ def test_two_photon_mzi_measures_g_with_finite_speed_of_light(T, initial_velocit
 
 
 ''' In a homogeneous field, the total phase does not depend on the detection time: The propagation phase accumulated after the last pulse is cancelled by the change of the separation phase.
-detection_time = 0 and detection_time > 0 run through different code paths, and both arms have to end at the same time. '''
+detection_time = 0 and detection_time > 0 run through different code paths, and both arms have to end at the same time. Measured: below 3.2e-34 rad.
+Note (previous version): The test allowed 1e-15, and the phases differed by up to 2.5e-18 rad, also for the two-photon MZI (all in g). This was the rounding of the rest energy - c^2,
+which the propagation phase contained with include_internal_state_changes and which action_per_mass leaves out now. '''
 @pytest.mark.parametrize("interferometer", [
     mzi(T = 1, n = 1, interaction_type = "Single_Photon", clock = True),
     mirrored_clock_mzi(T = 1),
@@ -495,7 +496,7 @@ detection_time = 0 and detection_time > 0 run through different code paths, and 
 def test_phase_does_not_depend_on_detection_time(interferometer: Interferometer, detection_time: Decimal) -> None:
     settings: dict[str, Any] = dict(interferometer = interferometer, include_FSL_contribution = True, include_Doppler_effect = True, include_internal_state_changes = True)
 
-    assert abs(total_phase(detection_time = detection_time, **settings) - total_phase(**settings)) < Decimal("1e-15")
+    assert abs(total_phase(detection_time = detection_time, **settings) - total_phase(**settings)) < 10 ** -30
 
 
 ''' Detection: Both arms end detection_time after the interaction of the later arm with the last pulse; the earlier arm catches up and no arm is propagated backwards.
@@ -891,8 +892,10 @@ def written_out_clock_mzi(mirror_shift: Decimal) -> Interferometer:
 
 ''' Any other sequence of light pulses can be written out pulse by pulse, with at most one photon momentum per arm and LightPulse. split_lmt_pulses keeps it, and numerical_phases
 computes it as given:
-- The clock MZI with n = 2, written out as split_lmt_pulses splits it, has the phase of mach_zehnder with n = 2. Both differ by up to 4e-17 rad, since each written out interval of 1 us
-  has 1000 time steps instead of one.
+- The clock MZI with n = 2, written out as split_lmt_pulses splits it, has the phase of mach_zehnder with n = 2. Both agree to 1.2e-31 rad (each written out interval of 1 us
+  has 1000 time steps instead of one).
+  Note (previous version): Both differed by up to 3.2e-17 rad, and the test allowed 1e-15. This was not the number of time steps, as stated here, but the rounding of the
+  rest energy - c^2 in the propagation phase, which action_per_mass leaves out now.
 - With the mirror pulse half an interval d = duration + baseline / c earlier, its photons are centered between the beam splitters. The timing asymmetry of the split pulses
   (see test_single_photon_lmt_measures_g) then vanishes: The MZI measures g to 3e-13 instead of g + (v_0 + v_rec / 2 - g T) d / T^2. '''
 @pytest.mark.parametrize("initial_velocity", [Decimal(10), Decimal(14)])
@@ -926,7 +929,7 @@ def test_written_out_lmt_sequence_is_computed_as_given(initial_velocity):
     expected_g = DEFAULT_G + (initial_velocity + recoil_velocity / 2 - DEFAULT_G * T) * d / T ** 2
 
     assert split is written_out
-    assert abs(written_out_phase - automatic_phase) < 10 ** -15
+    assert abs(written_out_phase - automatic_phase) < 10 ** -29
     assert relative_deviation(value = g_estimate(phase = automatic_phase, n = 2, k = k_clock, T = T), reference = expected_g) < 10 ** -11
     assert relative_deviation(value = g_estimate(phase = centered_phase, n = 2, k = k_clock, T = T), reference = DEFAULT_G) < 10 ** -12
 
@@ -1226,6 +1229,53 @@ def test_gravitational_wave_without_strain_changes_nothing():
     settings = dict(interferometer = mzi(clock = True), include_FSL_contribution = True, include_Doppler_effect = True, include_internal_state_changes = True)
 
     assert total_phase(gw = GravWave(frequency = 0.3, strain = 0), **settings) == total_phase(**settings)
+
+
+''' Precision of the propagation phase with internal states: The gravitational wave response of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul, doi:10.48550/arXiv.2609.01227
+(Sr, Q = 5, n = 1, T = 0.5 s, f = 1 Hz, L = 69.3274 m, see gradiometer_gravitational_wave_response) is linear in the strain down to h = 1e-24, i.e. a response of 6e-15 rad.
+Measured deviation from the response at h = 1e-15: 2.4e-8 (light up) and 6.7e-8 (light down), at h = 1e-27 still 8.1e-5 and 5.7e-6. Further down, the photon timing limits the response
+to about 1e-21 rad: photon_atom_interaction_time resolves the interaction time to 1e-37 s, i.e. 2.7e-22 rad of the clock frequency per pulse (h = 1e-30: 14 % and 9 %).
+Note (previous version): The Lagrangian contained the rest energy - c^2 of the atoms, about - 4.5e17 m^2/s for each arm of 2 Q T = 5 s. With 45 digits, the action of each arm was rounded
+to 1e-27 m^2/s, i.e. 1.38e-18 rad, and small responses were multiples of this step. The deviation was 5.8e-4 (light up) and 1.2e-3 (light down) at h = 1e-24,
+and h = 1e-27 and h = 1e-30 gave +2.8e-18 rad and +1.4e-18 rad instead of -6.2e-18 rad and -6.2e-21 rad (light up). '''
+@pytest.mark.parametrize("direction", ["Up", "Down"])
+def test_clock_gradiometer_gravitational_wave_response_is_linear_down_to_small_strain(direction):
+    settings: dict[str, Any] = dict(
+        interferometer = create_MZI(
+            time = Decimal("0.5"),
+            diamonds = 5,
+            N_LMT = 1,
+            k_eff = k_Sr,
+            lower_laser_height = -1,
+            baseline = 102,
+            direction = direction
+        ),
+        height_delta = Decimal("69.3274"),
+        init_height = Decimal(0),
+        init_velocity = Decimal("24.525"),
+        include_internal_state_changes = True,
+        time_discretization = 100,
+    )
+    large_strain = Decimal(10) ** -15
+    small_strain = Decimal(10) ** -24
+
+    reference = numerical_same_interferometer_height_difference(**settings)
+    large_response = numerical_same_interferometer_height_difference(
+        gw = GravWave(
+            frequency = 1,
+            strain = large_strain
+        ),
+        **settings
+    ) - reference
+    small_response = numerical_same_interferometer_height_difference(
+        gw = GravWave(
+            frequency = 1,
+            strain = small_strain
+        ),
+        **settings
+    ) - reference
+
+    assert relative_deviation(value = small_response / small_strain, reference = large_response / large_strain) < 10 ** -6
 
 
 def gradiometer_gravitational_wave_response(
