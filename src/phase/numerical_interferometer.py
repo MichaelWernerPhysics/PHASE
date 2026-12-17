@@ -1,3 +1,31 @@
+"""Numerical phase of atom interferometers in one dimension (vertical), with 45 significant digits (Decimal).
+
+The interferometer (pulse times, momentum transfers, internal states, light pulses, lasers) comes from an Interferometer object (phase.classes).
+numerical_phases follows both arms through the sequence:
+- The atoms fall in the gravitational field of gravitational_model (background model, test masses, additional global acceleration such as the tides).
+  Gravity gradient noise (GGN_noise) enters only the propagation phase, not the trajectories.
+  A gravitational wave (gw) stretches the heights of the lasers and of the atoms as seen by the light.
+- Each laser pulse is traced from its laser (or the retro-reflection mirror) to the atom with the finite speed of light (FSL), see photon_atom_interaction_time.
+- With FSL, a pulse that gives an arm several photon momenta (LMT) is split into one pulse per photon momentum, see split_lmt_pulses. Without FSL, they are imprinted in a single instant.
+- Between two pulses, each free propagation is split into time_discretization steps.
+- Both arms have to stay between the lasers until the detection, otherwise numerical_phases raises an AtomOutsideBaselineError.
+
+The phase difference between the upper and the lower arm consists of three parts:
+- Propagation phase: integral of the Lagrangian along both arms, (1 / hbar) * integral (L_upper - L_lower) dt, with Simpson's rule along each time step.
+- Separation phase: (z_lower - z_upper) * (mean final velocity) * m / hbar, as the arms do not close exactly.
+- Kick phase: laser phase imprinted at each pulse, spatial part k z and temporal part - omega t (with FSL, at the emission time), plus laser phase noise and mirror jitter.
+  For the photon of a single photon pulse that changes the internal state, the imprinted phase is the phase of the light at the emission: With FSL, its spatial and temporal part cancel.
+  With include_internal_state_changes, the photon that changes the internal state also carries the carrier phase - omega t of its laser, which runs continuously from t = 0
+  (see laser_carrier_phase). For a laser on resonance, it cancels the internal phase of the excited state, also in open interferometers.
+
+Entry points:
+- numerical_phases: the three phase parts and both trajectories.
+- num_phase_with_origin: one interferometer, one selected phase part or their sum.
+- numerical_differential_interferometer: difference of two interferometers (e.g. two species) with the same lasers and initial conditions.
+- numerical_same_interferometer_height_difference: gradiometer, the same interferometer at two initial heights.
+All of them compute with 45 significant digits, also in worker threads, and leave the Decimal context of the caller unchanged.
+"""
+
 import functools
 import math
 import warnings
@@ -77,12 +105,13 @@ def _with_phase_precision[**P, R](function: Callable[P, R]) -> Callable[P, R]:
 # ~~~ Numerical Analysis ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# The dt_list stores the time orders of magnitude in the photon propagation algorithm.
-# It therefore starts with a time grid of 10 ** -9s and refines itself until 10 ** -37s.
+# Exponents of the time steps of the photon tracing (photon_atom_interaction_time, propagation_time_photon_full_baseline).
+# The search first steps in 10 ** -9 s, then refines by two orders of magnitude at a time down to 10 ** -37 s.
+# The photon path is resolved to c * 10 ** -37 s, i.e. about 3e-29 m.
 dt_list = [-9, -11, -13, -15, -17, -19, -21, -23, -25, -27, -29, -31, -33, -35, -37]
 
 
-# Speed of light
+# Speed of light in m/s (exact in SI units). An int, so that it combines with Decimal without float rounding.
 c = 299792458
 
 
@@ -91,15 +120,15 @@ def photon_trajectory(
     direction: str,
     time_step: Decimal
 ) -> Decimal:
-    """Photon trajectory function. Calculates the height of a photon, given its initial condition, flight direction and time.
+    """Height of a photon that starts at start_height and flies up or down for the time time_step: z_0 + c t or z_0 - c t.
 
     Args:
-        start_height (Decimal): Initial photon height.
-        direction (str): Direction of the flight. Either "up" or "down".
-        time_step (Decimal): Time step of the photon flight.
+        start_height (Decimal): Height of the photon at the start in m.
+        direction (str): Direction of the flight. Either "up" or "down" (lowercase).
+        time_step (Decimal): Flight time in s.
 
     Returns:
-        Decimal: Photon height after the time_step.
+        Decimal: Photon height after time_step in m.
     """
 
     if direction == "up":
@@ -114,7 +143,6 @@ def photon_trajectory(
     return start_height + Decimal(direction_value) * c * time_step
 
 
-# Height of the atom after one time step of length time_step: z + v dt - g(z) dt^2 / 2, with the acceleration g(z) of model_g at start_height.
 def atom_trajectory(
     start_height: Decimal,
     start_velocity: Decimal,
@@ -127,6 +155,26 @@ def atom_trajectory(
     test_mass: TestMass | None = None,
     tungsten_positions: list | float | None = None,
 ) -> Decimal:
+
+    """Height of the atom after one time step: z + v dt - g(z) dt^2 / 2.
+    The acceleration g(z) of model_g is taken at the start of the step (start_height, absolute_time) and held constant during the step.
+    This makes the trajectory first order accurate in the time step, see time_discretization of numerical_phases.
+
+    Args:
+        start_height (Decimal): Height of the atom at the start of the step in m.
+        start_velocity (Decimal): Velocity of the atom at the start of the step in m/s (positive upwards).
+        model (GravityModel): Model of the background field, see gravitational_model.
+        time_step (Decimal): Length dt of the step in s.
+        absolute_time (Decimal): Time at the start of the step in s, for time-dependent accelerations.
+        additional_acceleration (Decimal): Additional homogeneous acceleration in m/s^2, see model_g (additional_global_acceleration).
+        g (Decimal): Gravitational acceleration of the background field in m/s^2, see model_g.
+        gravity_gradient (Decimal): Vertical gravity gradient in 1/s^2, see model_g (only for the model "constant gradient").
+        test_mass (TestMass | None): Test mass configuration (e.g. tungsten), or None.
+        tungsten_positions (list | float | None): Heights of the test masses in m, or None.
+
+    Returns:
+        Decimal: Height of the atom after the step in m.
+    """
 
     return (
         start_height + start_velocity * time_step - Decimal(0.5)
@@ -144,7 +192,6 @@ def atom_trajectory(
     )
 
 
-# Velocity of the atom after one time step of length time_step: v - g(z) dt, with the acceleration g(z) of model_g at start_height.
 def atom_velocity(
     start_height: Decimal,
     start_velocity: Decimal,
@@ -157,6 +204,17 @@ def atom_velocity(
     test_mass: TestMass | None = None,
     tungsten_positions: list | float | None = None,
 ) -> Decimal:
+
+    """Velocity of the atom after one time step: v - g(z) dt, with the acceleration g(z) of model_g at start_height and absolute_time.
+    NOTE: In the free propagation, numerical_phases passes the height after the step (from atom_trajectory) as start_height, i.e. the position update uses g(z_n),
+    the velocity update g(z_n+1) (semi-implicit Euler).
+
+    Args:
+        The same as atom_trajectory.
+
+    Returns:
+        Decimal: Velocity of the atom after the step in m/s (positive upwards).
+    """
 
     return (
         start_velocity
@@ -187,6 +245,33 @@ def photon_atom_interaction_time(
     g: Decimal = DEFAULT_G,
     gravity_gradient: Decimal = DEFAULT_GRAVITY_GRADIENT,
 ) -> Decimal:
+
+    """Time until a photon, which starts at photon_start_height now, meets the falling atom (finite speed of light).
+
+    The photon and the atom move in steps dt. As long as the photon has not reached the atom after the next step, both advance by dt.
+    Then dt is refined to the next entry of dt_list (10 ** -9 s down to 10 ** -37 s), so the result is accurate to 10 ** -37 s.
+    For the step criterion, the atom moves linearly (z + v dt). Its actual motion during the light travel time uses atom_trajectory
+    with trajectory_gravity_model, add_acceleration, g and gravity_gradient only. Test masses are not included here
+    -- their effect on the light travel time, which is of order 10 ** -9 s for a 1 m baseline, is negligible.
+
+    Args:
+        photon_start_height (Decimal): Height of the laser (or mirror) the photon starts from, in m.
+        light_direction (str): Flight direction of the photon, "up" or "down" (lowercase).
+        target_height (Decimal): Height of the atom when the photon starts, in m.
+        target_velocity (Decimal): Velocity of the atom when the photon starts, in m/s.
+        trajectory_gravity_model (GravityModel): Model of the field for the atomic motion, see gravitational_model.
+        absolute_time (Decimal): Time when the photon starts, in s, for time-dependent accelerations.
+        add_acceleration (Decimal): Additional homogeneous acceleration in m/s^2.
+        g (Decimal): Gravitational acceleration in m/s^2, see model_g.
+        gravity_gradient (Decimal): Vertical gravity gradient in 1/s^2, see model_g.
+
+    Returns:
+        Decimal: Light travel time in s.
+
+    Raises:
+        AtomOutsideBaselineError: If the photon starts on the wrong side of the atom (it can never reach it), i.e. the atom has left the baseline.
+        ValueError: If light_direction is neither "up" nor "down".
+    """
 
     abs_time = absolute_time
     rel_time = Decimal(0)
@@ -283,8 +368,22 @@ def photon_atom_interaction_time(
 
 @_with_phase_precision
 def propagation_time_photon_full_baseline(
-    height_upper: Decimal, height_lower: Decimal, time_counter: Decimal
+    height_upper: Decimal,
+    height_lower: Decimal,
+    time_counter: Decimal
 ) -> Decimal:
+
+    """Flight time of a photon from height_upper down to height_lower (e.g. from the upper laser to the retro-reflection mirror), accurate to 10 ** -37 s.
+    With a gravitational wave, numerical_phases passes the stretched laser heights.
+
+    Args:
+        height_upper (Decimal): Start height of the photon in m.
+        height_lower (Decimal): End height of the photon in m.
+        time_counter (Decimal): Start value of the search in s. It has to be below the flight time; numerical_phases always passes 0.
+
+    Returns:
+        Decimal: Flight time in s, counted from the emission at height_upper (not added to time_counter).
+    """
 
     for index in range(len(dt_list)):
         dt = Decimal(10 ** dt_list[index])
@@ -693,7 +792,7 @@ def split_lmt_pulses(
     return split_interferometer, original_interval_lengths
 
 
-# Function that calculates the numerical phase shift of an interferometer, given the initial conditions and the interferometer object and some numerical values for the calculation.
+# Numerical phase of an interferometer for the given initial conditions. Returns [propagation phase, separation phase, kick phase, upper trajectory, lower trajectory].
 @accept_deprecated_gravity_model_names
 @_with_phase_precision
 def numerical_phases(
@@ -3881,7 +3980,6 @@ def numerical_phases(
     ]
 
 
-# Outputs the phase shift of a single interferometer and returns a specific phase shift origin, if requested
 @accept_deprecated_gravity_model_names
 @_with_phase_precision
 def num_phase_with_origin(
@@ -3911,6 +4009,18 @@ def num_phase_with_origin(
     z_offset: float = 10.0,
     time_discretization: int = 1000,
 ) -> Decimal:
+
+    """Phase of a single interferometer, or one part of it (phase_output). Calls numerical_phases with the same arguments, see there.
+
+    Args:
+        init_height, init_velocity: Initial height in m and velocity in m/s of the atoms (initial_height and initial_velocity of numerical_phases).
+        phase_output (str): "Propagation", "Separation", "Kick", or "All" for their sum (any other value also gives the sum).
+            "Upper" and "Lower" return the trajectory of the respective arm instead of a phase: a list of [height, time step, internal state].
+
+    Returns:
+        Decimal: Phase in rad. An atom outside the baseline raises an AtomOutsideBaselineError, see numerical_phases.
+            NOTE: The return type says Decimal, but "Upper" and "Lower" return the trajectory, a list.
+    """
 
     phases = numerical_phases(
         interferometer = interferometer,
@@ -3959,11 +4069,14 @@ def num_phase_with_origin(
         return phases[0] + phases[1] + phases[2]
 
 
-# Both interferometers of a differential measurement are driven by the same lasers, i.e. they need the same laser geometry.
 def check_same_laser_geometry(
     interferometer_1: Interferometer,
     interferometer_2: Interferometer
 ) -> None:
+
+    """Raises a ValueError unless both interferometers have the same lower_laser_height (laser or retro-reflection mirror) and baseline.
+    Both interferometers of a differential measurement are driven by the same lasers. The k-vectors may differ (two species).
+    """
 
     if Decimal(interferometer_1.lower_laser_height) != Decimal(interferometer_2.lower_laser_height) or Decimal(interferometer_1.baseline) != Decimal(interferometer_2.baseline):
         raise ValueError(
@@ -3972,7 +4085,6 @@ def check_same_laser_geometry(
         )
 
 
-# Output the phase shift of a differential measurement between two interferometers
 @accept_deprecated_gravity_model_names
 @_with_phase_precision
 def numerical_differential_interferometer(
@@ -4003,6 +4115,16 @@ def numerical_differential_interferometer(
     print_trajectory: bool = False,
     time_discretization: int = 1000
 ) -> Decimal:
+
+    """Differential phase phi_1 - phi_2 of two interferometers with the same lasers and the same initial conditions, e.g. two atomic species.
+    Both phases come from num_phase_with_origin with the same arguments (phase_output selects the part, see there), including time_discretization and z_offset.
+
+    Returns:
+        Decimal: phi(interferometer_1) - phi(interferometer_2) in rad. An atom outside the baseline raises an AtomOutsideBaselineError, see numerical_phases.
+
+    Raises:
+        ValueError: If both interferometers do not share the lasers (lower_laser_height and baseline), see check_same_laser_geometry.
+    """
 
     check_same_laser_geometry(interferometer_1 = interferometer_1, interferometer_2 = interferometer_2)
 
@@ -4095,6 +4217,14 @@ def numerical_same_interferometer_height_difference(
     z_offset: float = 10.0,
     time_discretization: int = 1000
 ) -> Decimal:
+
+    """Gradiometer phase: the same interferometer, once at init_height and once at init_height + height_delta, with the same initial velocity, lasers and noise.
+    Both phases come from num_phase_with_origin with the same arguments (phase_output selects the part, see there), including time_discretization and z_offset.
+
+    Returns:
+        Decimal: phi(init_height) - phi(init_height + height_delta) in rad, i.e. lower minus upper interferometer for height_delta > 0.
+            An atom outside the baseline raises an AtomOutsideBaselineError, see numerical_phases.
+    """
 
     if1 = num_phase_with_origin(
         interferometer = interferometer,
