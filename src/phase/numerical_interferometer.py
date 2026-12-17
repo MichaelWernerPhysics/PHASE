@@ -2134,51 +2134,70 @@ def numerical_phases(
     abs_time_upper += time_till_next_laser_pulse_upper
     abs_time_lower += time_till_next_laser_pulse_lower
 
-    """ Now we loop over all the middle segments:
-    First: Photon flight.
-    Then: Atomic propagation.
+    """ Now we loop over all the middle pulses, i.e. all pulses except the first and the last one: pulse index + 1 for index = 0, ..., (number of pulses) - 3,
+    e.g. the mirror pulse of a Mach-Zehnder interferometer. Each iteration handles one pulse and the segment after it:
+    1. Photon flight: The pulse is emitted at its nominal time, i.e. at the end of the previous segment, where the absolute time counters of both arms stand.
+       We calculate the light travel time from the emission to each arm, which gives the interaction height and velocity of each arm.
+    2. Noise and carrier phase: The pulse imprints the mirror jitter, the laser phase noise and the carrier phase of the laser (see laser_carrier_phase) on each arm.
+    3. Kick phase: The pulse imprints the spatial and the temporal part of its laser phase on each arm.
+    4. Light travel step: With the finite speed of light, each arm moves freely from the emission to its interaction. This is one step of the trajectory lists.
+    5. Atomic propagation: We propagate both arms with their new velocities through the segment after the pulse, until the emission of the next pulse.
 
-    Just like in the case of the first beam splitter, however, there are now different atom-light interaction times due to the spatial superposition of the atom. """
+    Just like in the case of the first beam splitter, however, the two arms are now at different heights (spatial superposition of the atom).
+    Hence the light reaches them at different times, and we calculate the photon flight for each arm separately, with its own relative and absolute time counter.
+    Steps 1 and 2 are done for the upper path first and then for the lower path.
+
+    Indices: trans_momentum_upper_path[index + 1] is the momentum transfer of this pulse, internal_state_upper_path[index + 1] the internal state before it
+    and internal_state_upper_path[index + 2] the one after it (the same for the lower path). interval_length_num[index + 1] is the length of the segment after the pulse. """
     for index in range(len(trans_momentum_upper_path) - 2):
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         # ~~~ Next laser propagation: Upper/lower atomic path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        """ For the next pulse we now need two relative time counters -- one for each atomic path. It keeps track of the time the photon(s) need to reach each path. """
+        """ For this pulse we now need two relative time counters -- one for each atomic path. Each one counts the light travel time from the emission of the pulse to the interaction
+        with its arm (for two-photon pulses: the flight of laser 1 via the mirror). Without the finite speed of light, both stay zero. """
         relative_time_counter_upper_path = Decimal(0)
         relative_time_counter_lower_path = Decimal(0)
 
         """ UPPER PATH CALCULATION """
+
+        """ State of the upper arm at the emission of the pulse: the last entry of its trajectory lists, i.e. the end of the previous segment.
+        The absolute time counter of the arm stands at the emission time, which is the nominal pulse time and the same for both arms.
+        The laser phase travels with the light, s.t. the atom picks up the laser phase noise and the carrier phase of the emission time (see the first beam splitter). """
         atom_height_upper_path_before = upper_heights_numerics[-1][0]
         atom_vel_upper_path_before = upper_velocities_numerics[-1]
-        emission_time_upper = abs_time_upper  # Emission time of the pulse, see the first beam splitter.
+        emission_time_upper = abs_time_upper
 
         if include_FSL_contribution:
             """ Gravitational Wave Analysis:
-            The laser heights are altered due to the presence of a gravitational wave. This is essentially the stretch of the baseline. """
+            The laser heights are altered due to the presence of a gravitational wave: All heights are stretched by (1 + h(t) / 2) at the emission time, i.e. the baseline is stretched.
+            The atom is stretched as well (virtual_upper_atomic_height). This height is only used to find the light travel time; the interaction height below is computed from
+            the unstretched height atom_height_upper_path_before. """
             current_lower_laser_height = lower_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
             current_upper_laser_height = upper_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
             virtual_upper_atomic_height = atom_height_upper_path_before * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
-            """ For two-photon processes and single-photon processes with an upward momentum kick, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-            This duration is altered from the gravitational wave and is stored in this variable. """
+            """ For two-photon pulses, laser 1 first travels the full (stretched) baseline from the upper laser down to the retro-reflection mirror and then back up to the atom.
+            We calculate the flight time over the baseline here. It is altered by the gravitational wave. Only two-photon pulses use it below;
+            single photon pulses travel directly from their laser to the atom. """
             time_duration_photon_baseline = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
                 time_counter = relative_time_counter_upper_path,
             )
 
-            # if interaction_type[index + 1] == "Two_Photon" or (interaction_type[index + 1] == "Single_Photon" and momentum_quanta_upper_path[index + 1] > 0):
             if interaction_type[index + 1] == "Two_Photon":
-                """ To calculate the interaction times, one need to know the interaction process.
-                If this is a two-photon process, the photon first travels the full baseline from the upper laser to the mirror and then back up to the atom.
-                We therefore start by adding the above calculated time duration to both of the time counters. """
+                """ To calculate the interaction times, one needs to know the interaction process.
+                If this is a two-photon process, laser 1 first travels the full baseline from the upper laser down to the mirror and then back up to the atom.
+                We therefore start by adding the flight time over the baseline to both time counters of the upper arm (relative and absolute). """
                 relative_time_counter_upper_path += time_duration_photon_baseline
                 abs_time_upper += time_duration_photon_baseline
 
-                """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror. """
+                """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step of the flight time from the stretched height,
+                no time discretization). The velocity uses the acceleration at the height before the step (see the NOTE at the interaction below); for the search of the light
+                travel time, this difference is negligible. """
                 atom_height_upper_path = atom_trajectory(
                     start_height = virtual_upper_atomic_height,
                     start_velocity = atom_vel_upper_path_before,
@@ -2205,10 +2224,14 @@ def numerical_phases(
                 )
 
                 """ We now calculate the new current laser heights, since the gravitational wave might have altered them during the photon travel time.
-                This effect is miniscule, but for the sake of completeness we include it here. Note that we only need to recalculate the lower laser height. """
+                This effect is minuscule, but for the sake of completeness we include it here. Note that we only need to recalculate the lower laser height:
+                Laser 1 starts its flight up to the atom at the mirror (the lower laser height) at this later time. """
                 current_lower_laser_height = lower_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_upper) / 2)
 
-                """ Now the photon travels from the lower mirror up to the atom, which takes some additional time depending on the atom's position and velocity at this time. """
+                """ Now the photon travels from the lower mirror up to the atom, which takes some additional time depending on the atom's position and velocity at this time.
+                We add it to both time counters of the upper arm.
+                NOTE: photon_atom_interaction_time is called twice with the same arguments, once for each counter (the first beam splitter calls it once and stores the result).
+                Both calls give the same time, the second one only costs run time. """
                 relative_time_counter_upper_path += photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
@@ -2233,11 +2256,11 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-            # elif interaction_type[index + 1] == "Single_Photon" and momentum_quanta_upper_path[index + 1] < 0:
             elif interaction_type[index + 1] == "Single_Photon":
                 """ In a single photon process, the photon travels directly from the upper laser down to the atom or from the lower laser up to the atom, depending on the light direction of this pulse.
                 Note that the light direction is not the direction of the atomic kick: Stimulated emission kicks the atom against the light. """
 
+                """ No reflection at the mirror: The photon starts at the emission of the pulse, when the atom is at its (stretched) height at the end of the previous segment. """
                 atom_height = virtual_upper_atomic_height
                 atom_vel = atom_vel_upper_path_before
 
@@ -2280,8 +2303,12 @@ def numerical_phases(
                 else:
                     raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
-            """ Now we know that the travel time of the photon(s) in the next beam splitter/mirror took relative_time_counter_upper_path seconds.
-            From this we can calculate the atom's position and velocity at the time of the second interaction: """
+            """ Now we know that the travel time of the photon(s) of this pulse to the upper arm took relative_time_counter_upper_path seconds.
+            From this we can calculate the atom's position and velocity at the time of the interaction with this pulse (one step from the unstretched height at the emission).
+            NOTE: Unlike the free propagation, the velocity uses the acceleration at the height before the step (start_height = atom_height_upper_path_before, i.e. g(z_n)
+            instead of g(z_n+1), see atom_velocity), and absolute_time is already the interaction time, i.e. the end of the step (atom_trajectory and atom_velocity expect its start).
+            Both only matter in a gravity gradient or with an oscillating acceleration. They change the velocity by about Gamma v dt^2 or by the change of the acceleration
+            within dt times dt, with the light travel time dt (about 3 * 10 ** -7 s per 100 m). This is far below the error of the trajectories. The first beam splitter does the same. """
 
             next_interaction_height_upper = atom_trajectory(
                 start_height = atom_height_upper_path_before,
@@ -2309,7 +2336,7 @@ def numerical_phases(
             )
 
         else:
-            """ If FSL is turned off, the interaction position/velocity are just carried through. """
+            """ Without the finite speed of light, the pulse interacts with the arm at the nominal pulse time, i.e. at the end of the previous segment. """
             next_interaction_height_upper = Decimal(atom_height_upper_path_before)
             next_interaction_velocity_upper = Decimal(atom_vel_upper_path_before)
 
@@ -2318,10 +2345,15 @@ def numerical_phases(
         # ~~~ Laser Phase Noise Next Interaction Upper Path ~~~
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+        """ All noise contributions of this pulse to the upper arm, as in the first beam splitter, and its carrier phase. They are added to kick_phase_jitter and laser_carrier_kick_phase,
+        which hold the phase upper minus lower arm, i.e. the upper arm enters with a plus sign. """
+
         """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
         doppler_shift_upper = doppler_shift_pulse[index + 1]
 
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
+            """ Mirror jitter, only for two-photon pulses: The mirror displacement x at the reflection time of laser 1 (mirror_reflection_time, the same for both arms)
+            changes the path of the retro-reflected beam by 2 x, i.e. the phase by 2 p k_1 x with k_1 Doppler tuned by (1 + v / c). """
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
@@ -2334,7 +2366,8 @@ def numerical_phases(
             kick_phase_jitter += (2 * trans_momentum_upper_path[index + 1] * k_vector_reflected_beam * jitter)
 
         if laser_phase_noise_bool:
-            """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this arm). """
+            """ Laser phase noise of the emission time, see laser_phase_noise_kick. For two-photon pulses, the flight time of laser 1 to the upper arm
+            (relative_time_counter_upper_path) and the interaction height give the emission time of laser 2, which differs between the arms. """
             kick_phase_jitter += laser_phase_noise_kick(
                 pulse = index + 1,
                 momentum_transfer = trans_momentum_upper_path[index + 1],
