@@ -1826,9 +1826,15 @@ def numerical_phases(
 
     """ We now propagate the atoms through the first interferometer path numerically.
     We do so by filling two lists for each path: One for the heights and one for the velocities.
-    A. The entries in height lists are given by [height, time_window, internal state]: the height at the end of a time step, the length of the step and the internal state during it.
-    B. The entries in the velocity lists are given by the velocities at the end of each time step.
-    The atoms start at initial_height with initial_velocity. The propagation phase integrates the Lagrangian along the steps, see action_per_mass.
+    A. The entries in the height lists are [height, time_window, internal state]: the height at the end of a step, the length of the step and the internal state during the step.
+       The propagation phase integrates the Lagrangian along each step (Simpson's rule on the parabola of the step), see action_per_mass under "Propagation phase" below.
+    B. The entries in the velocity lists are the velocities at the end of each step, i.e. velocities[i] belongs to heights[i]. The propagation phase does not use them.
+    The atoms start at initial_height with initial_velocity.
+
+    Each step is a semi-implicit Euler step: z_n+1 = z_n + v_n dt - g(z_n) dt^2 / 2 (atom_trajectory), then v_n+1 = v_n - g(z_n+1) dt (atom_velocity with the new height).
+    This is exact in a homogeneous field and of first order in dt otherwise. The phase inherits this error, see time_discretization.
+
+    The segment ends at t = T (interval_length_num[0]) after the start of the sequence, i.e. after the emission of the first pulse. The free propagation itself is shorter by the light travel time.
 
     This is done in four steps:
     1. Write down the atomic position/velocity before the first atom-light interaction.
@@ -1836,9 +1842,7 @@ def numerical_phases(
     3. Then, we propagate the atoms through the interferometer path in a while-loop, until we reach a point where only one more "full" time window would fit into the description before the next photons start propagating at a time t = T (i.e. interval_length_num).
     4. Finally, we do one last propagation step to reach the exact end of the interferometer path, to close the propagation integral on this segment exactly at t = T. """
 
-    """ Define the form of the atomic trajectory and velocity lists.
-    The velocity lists only store the atomic velocity on each path at each time step.
-    The trajectory lists store a three tuple of the form [height, time, internal state]: the height at the end of a time step, the length of this step and the internal state the atom is in during it. """
+    """ Define the form of the atomic trajectory and velocity lists (see A. and B. above). """
     upper_heights_numerics: list[list] = []
     lower_heights_numerics: list[list] = []
     upper_velocities_numerics = list[Decimal]()
@@ -1846,7 +1850,12 @@ def numerical_phases(
 
     """ Step 1: Attach the state at the first interaction to these lists.
     The relative time counter comprises the time needed for the photon(s) to reach the atom. In this time step -- prior to the first beam splitter -- the atoms are in no spatial superposition and only divert in the next step.
-    Without the finite speed of light, the step has zero length and the first interaction happens at initial_height. """
+    Like all later entries, this one holds the state at the end of its step: the height and the velocity at the first interaction. Without the finite speed of light, the step has zero length and the
+    first interaction happens at initial_height. Both arms share it.
+
+    Relaunches (interferometer.upper_relaunches / lower_relaunches): velocity in m/s added to the arm at pulse i, without a laser phase, e.g. a relaunch by Bloch oscillations.
+    The relaunch of the first pulse is added to the velocity of this entry, i.e. it acts from the first pulse on. The propagation phase does not use the stored velocities (see action_per_mass),
+    so it does not enter the light travel step before the pulse. """
     upper_heights_numerics.append([first_interaction_height, relative_time_counter, internal_state_upper_path[0]])
 
     if upper_relaunches is None:
@@ -1867,8 +1876,9 @@ def numerical_phases(
 
     """ Step 2:
     Next one appends the first time step after the beam splitter.
-    For this we need to add the recoil velocity (trans_momentum_upper/lower_path[0] * hbar_over_m * k_effective) and include a factor of 1 / (1 + clock_mass_gain) to include the potentially higer mass of the atom if it is initiallized in the excited state.
-    This holds for two-photon pulses. Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
+    For this we need to add the recoil velocity (trans_momentum_upper/lower_path[0] * hbar_over_m * k_effective) and include a factor of 1 / (1 + clock_mass_gain) for the higher mass of the atom in the excited state after the pulse.
+    NOTE: For two-photon pulses, this kick velocity has no Doppler and recoil correction, unlike the kick velocity of the spatial kick phase (doppler_and_mass_corrected_kick_velocity).
+    The difference is of relative order v^2 / c^2. Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
     With this velocity the atom is propagated through the first time window (exactly as in the while-loop below), so that the atom and the absolute time counter stay in sync. Otherwise each segment is one time window short and the next pulse hits the atom at z(T - dt).
     We also increase the absolute time counter after this step for each path.
     """
@@ -2051,7 +2061,7 @@ def numerical_phases(
         abs_time_lower += time_window
 
     """ Step 4:
-    Final propagation step to reach the exact end of the interferometer path at t = T. """
+    Final propagation step to reach the exact end of the interferometer path at t = T. Its length is between 0 and time_window. """
     time_till_next_laser_pulse_upper = (first_interval_length + absolute_time_offset - abs_time_upper)
     time_till_next_laser_pulse_lower = (first_interval_length + absolute_time_offset - abs_time_lower)
 
