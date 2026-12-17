@@ -7,8 +7,8 @@ abstract: >-
   and laser phase, without the approximations of the usual analytic derivations. It covers arbitrary pulse sequences,
   two-photon and single photon transitions, the finite speed of light, and signals and noise such as gravitational waves,
   laser phase noise, mirror jitter, gravity gradient noise and test masses.
-version: 0.1.0
-date-released: 2026-11-20
+version: 0.2.0
+date-released: 2026-12-17
 doi: 10.5281/zenodo.24396681
 keywords:
   - atom interferometry
