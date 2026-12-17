@@ -16,7 +16,16 @@ The phase difference between the upper and the lower arm consists of three parts
 - Kick phase: laser phase imprinted at each pulse, spatial part k z and temporal part - omega t (with FSL, at the emission time), plus laser phase noise and mirror jitter.
   For the photon of a single photon pulse that changes the internal state, the imprinted phase is the phase of the light at the emission: With FSL, its spatial and temporal part cancel.
   With include_internal_state_changes, the photon that changes the internal state also carries the carrier phase - omega t of its laser, which runs continuously from t = 0
-  (see laser_carrier_phase). For a laser on resonance, it cancels the internal phase of the excited state, also in open interferometers.
+  (see laser_carrier_phase). For a laser on resonance, it cancels the internal phase of the excited state.
+
+PHASE is only designed for closed interferometers: Both arms end with the same momentum and, for the nominal pulse times t_i, at the same height (without gravity gradients),
+i.e. the differences n_i of the momentum transfers of pulse i to the upper and the lower arm sum to zero, and so do n_i t_i. Examples are the Mach-Zehnder interferometer,
+the butterfly and the multi-diamond interferometer. The separation phase covers the small separation that remains in a closed interferometer, e.g. from gravity gradients or the
+finite speed of light. Open sequences (e.g. a Ramsey sequence or a Mach-Zehnder interferometer with unequal pulse separations) are not modeled completely: The detuning of a pulse
+starts with zero phase at each emission, and the phase is the one of a single pair of trajectories, while the phase of an open interferometer depends on the initial velocity
+(k v_0 (T_2 - T_1) for a Mach-Zehnder interferometer), which washes out the contrast for a thermal cloud.
+Note (previous version): The laser phase at the emission of each pulse was set to zero. Open sequences missed the phase - w * sum_i n_i t_i of a laser with the frequency w,
+which vanishes for closed interferometers only.
 
 Entry points:
 - numerical_phases: the three phase parts and both trajectories.
@@ -857,7 +866,7 @@ def numerical_phases(
     """Numerical phase of an interferometer, given its geometry and the initial conditions of the atoms.
 
     Conventions: z points upwards, heights in m, times in s, velocities in m/s, phases in rad. The phase difference is always upper arm minus lower arm.
-    The lasers run continuously, and their carrier phase is zero at t = 0 (see laser_carrier_phase).
+    Only designed for closed interferometers (see the module docstring). The lasers run continuously, and their carrier phase is zero at t = 0 (see laser_carrier_phase).
 
     The calculation goes pulse by pulse:
     0. With the finite speed of light, LMT pulses are split into one pulse per photon momentum (split_lmt_pulses).
@@ -1266,7 +1275,7 @@ def numerical_phases(
         both cancel for any timing of the pulses, also in an open interferometer (T_1 != T_2). Without include_internal_state_changes, the propagation phase leaves out the internal energy
         (rotating frame), and so does the laser phase here.
         A Raman pulse with the beams [k / 2, k / 2] has w_1 = w_2 and is therefore off resonance by w_0: An open Raman interferometer keeps w_0 (T_2 - T_1). A resonant pair needs
-        k_1 - k_2 = w_0 / c.
+        k_1 - k_2 = w_0 / c. PHASE as a whole is only designed for closed interferometers, though (see the module docstring).
         Note (previous version): The laser phase at the emission was set to zero for every pulse. An interferometer whose emission times, counted + for absorption and - for
         stimulated emission, did not add up to the same on both arms kept the internal phase of the excited state: A clock MZI with the pulse separations T_1 and T_2 got w_0 (T_2 - T_1)
         (4e4 rad for 1 us), with and without the finite speed of light. """

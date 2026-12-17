@@ -90,8 +90,7 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
 - **Laser carrier phase:** The lasers run continuously. With `include_internal_state_changes = True`, the photon that changes the internal state carries the carrier phase - ω t of its emission time,
   zero at t = 0, with ω = k c for single photon pulses and ω_1 - ω_2 = (k_1 - k_2) c for Raman pulses. The Doppler tuning and the detuning start with zero phase at each pulse.
-  For a laser on resonance, this cancels the internal phase of the excited state also in open interferometers (unequal pulse separations). Raman beams `[k_eff / 2, k_eff / 2]` are
-  off resonance by `clock_frequency` (ω_0), so an open Raman interferometer keeps ω_0 (T_2 - T_1); a resonant pair has k_1 - k_2 = ω_0 / c.
+  For a laser on resonance, this cancels the internal phase of the excited state. In a closed interferometer, the carrier phases cancel anyway.
 - **Accuracy:** PHASE evaluates the phases with 45 significant digits, also in worker threads, and leaves your `Decimal` context unchanged.
   Your own arithmetic on the results runs at your precision (28 digits by default), and its rounding error is far below the discretization error.
   The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
@@ -100,6 +99,10 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 
 ## Known limitations
 
+- **Closed interferometers:** PHASE is only designed for closed interferometers, in which both arms end with the same momentum and, for the nominal pulse times, at the same height,
+  e.g. the Mach-Zehnder, the butterfly and the multi-diamond interferometer. The separation phase covers the small separation that remains, e.g. from gravity gradients or the finite speed of light.
+  Open sequences, such as a Ramsey sequence or a Mach-Zehnder interferometer with unequal pulse separations, are not modeled completely: The detuning starts with zero phase at each pulse,
+  and PHASE computes the phase of a single pair of trajectories, while the phase of an open interferometer depends on the initial velocity and washes out the contrast of a thermal cloud.
 - **One dimension:** Atoms and light move along the vertical axis. Rotations (Sagnac and Coriolis terms), transverse motion and wavefront aberrations are not modeled.
 - **Instantaneous pulses:** Every laser pulse is a momentum kick at the moment the light reaches the atom. Finite pulse durations, Rabi dynamics, populations and contrast are not modeled, PHASE returns phases only.
 - **Momentum kick:** Single photon pulses transfer the momentum of the Doppler tuned light, with momentum conservation for the mass defect of the excited state. Two-photon kicks include the first and second order Doppler shift and the mass defect. Higher order relativistic corrections are not included.
