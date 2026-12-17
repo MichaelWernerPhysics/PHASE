@@ -3840,13 +3840,29 @@ def numerical_phases(
     # ~~~ Last atom propagation ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Length of the last interval between two pulses (time_intervals has one entry per interval between two consecutive pulses).
-    # It sets the time windows of the propagation until the detection; the stored time windows and the trajectory steps have to use the same length.
-    # With split LMT pulses, this is the last interval of the given interferometer, not the short interval within the split sequence of the last pulse.
+    """ Detection and phase assembly. After the last pulse, both arms move freely until the detection. We
+    1. kick both arms with the momentum transfer of the last pulse (output velocities),
+    2. propagate both arms until the common detection time (propagate_until_detection),
+    3. check that both arms stayed between the lasers (AtomOutsideBaselineError),
+    4. and assemble the phase, upper minus lower arm: the kick phase from the laser phases stored at all pulses, the separation phase from both arms at the detection
+    and the propagation phase from the stored trajectories (action_per_mass). """
+
+    """ Step length of the propagation until the detection. time_intervals has one entry per interval between two consecutive pulses and none after the last pulse,
+    so we take the step length of the last interval of the given interferometer, last_interval_length / time_discretization. Without split LMT pulses, the steps after
+    the last pulse are therefore as long as the ones before it. With split LMT pulses, last_interval_length is the last interval of the given interferometer,
+    not the short interval within the split sequence of the last pulse (see split_lmt_pulses). """
     last_interval_length = original_interval_lengths[-1]
     time_window = last_interval_length / time_discretization
 
-    # Velocities directly after the last pulse. The separation phase needs them for every detection time, also if there is no further propagation.
+    """ Velocities directly after the last pulse: the velocity of each arm at its interaction plus the kick of the last pulse. The separation phase needs them for every
+    detection time, also if there is no further propagation (detection_time = 0 without the finite speed of light).
+    Single photon pulses: see single_photon_kick_velocity (momentum conservation with the mass before and after the pulse).
+    Two-photon pulses: p hbar k_eff / m, with the mass m (1 + clock_mass_gain) in the excited state.
+    NOTE: The two-photon branches take the mass from the state before the last pulse (internal_state_upper_path[-2]); the first and middle pulses, and the spatial kick phase
+    of the last pulse, take it from the state after the pulse. Both agree for two-photon pulses without a change of the internal state (Bragg). For a two-photon pulse
+    with a state change (Raman) and clock_mass_gain != 0, the kick here uses the mass before the pulse instead of the one after it. Unlike single_photon_kick_velocity,
+    none of the two-photon kicks conserves the momentum m v if the mass changes (the term - v (m' - m) / m' is missing). Both effects are of order clock_mass_gain
+    (3.5e-16 for the Rb hyperfine splitting of 6.8 GHz) times the kick velocity or the velocity of the arm. """
     if interaction_type[-1] == "Single_Photon":
         output_velocity_upper = last_interaction_velocity_upper + single_photon_kick_velocity(
             arm = "upper",
@@ -3873,14 +3889,18 @@ def numerical_phases(
     else:
         output_velocity_lower = last_interaction_velocity_lower + trans_momentum_lower_path[-1] * Decimal(hbar_over_m * k_effective)
 
-    # State directly after the last pulse: No time passes (time step 0), but the velocities include the momentum transfer of the last pulse.
+    """ State directly after the last pulse: No time passes (a step of length 0 at the interaction height), but the stored velocity includes the momentum transfer
+    of the last pulse, and the internal state is the one after the last pulse. The propagation until the detection starts from this entry. """
     upper_heights_numerics.append([last_interaction_height_upper, Decimal(0), internal_state_upper_path[-1]])
     upper_velocities_numerics.append(output_velocity_upper)
     lower_heights_numerics.append([last_interaction_height_lower, Decimal(0), internal_state_lower_path[-1]])
     lower_velocities_numerics.append(output_velocity_lower)
 
-    # Detection: Both arms end at the same time, detection_time after the interaction of the later arm with the last pulse. The earlier arm catches up with the later one,
-    # i.e. the arms are only propagated forwards. The propagation uses time windows of the length of the last interval and one shorter step for the remainder.
+    """ Detection: Both arms end at the same time, detection_time after the interaction of the later arm with the last pulse. The earlier arm catches up with the later one,
+    i.e. the arms are only propagated forwards. upper_duration and lower_duration are the sums of all steps of each arm, i.e. the times since the emission of the first pulse
+    (absolute_time_offset). With the finite speed of light, they include the light travel times and differ by the difference of the light travel times of the last pulse;
+    without it, they are equal. Both arms have to end at the same time: The separation phase compares both arms at one time, and action_per_mass leaves out
+    the constant rest energy - m c^2, which only cancels for equal end times (see there). """
     upper_duration = sum((entry[1] for entry in upper_heights_numerics), Decimal(0))
     lower_duration = sum((entry[1] for entry in lower_heights_numerics), Decimal(0))
     end_of_propagation = max(upper_duration, lower_duration) + detection_time
@@ -3893,7 +3913,11 @@ def numerical_phases(
         internal_state: str,  # Internal state after the last pulse.
     ) -> Decimal:
 
-        """ Appends the propagation of one arm until the detection to its height and velocity lists and returns the absolute time at the detection. """
+        """ Appends the propagation of one arm until the detection to its height and velocity lists and returns the absolute time at the detection.
+        As in the free propagation between the pulses, each step moves the atom on the parabola of atom_trajectory (acceleration at the start of the step) and updates
+        the velocity with the acceleration at the height after the step (semi-implicit Euler, see atom_velocity). All steps are time_window long, except the last one,
+        which ends exactly at the detection. The internal state does not change after the last pulse.
+        If time_window is zero (a last interval of length zero), we take the whole remaining time as one step, since the loop would not end otherwise. """
         while remaining_time > 0:
             step = min(time_window, remaining_time) if time_window > 0 else remaining_time
             height = atom_trajectory(
@@ -3927,6 +3951,8 @@ def numerical_phases(
 
         return absolute_time
 
+    """ Each arm is propagated from the end of its last step to end_of_propagation. The returned absolute times at the detection are not used further:
+    action_per_mass counts the time from absolute_time_offset along the stored steps. """
     abs_time_upper = propagate_until_detection(
         heights = upper_heights_numerics,
         velocities = upper_velocities_numerics,
@@ -3942,9 +3968,11 @@ def numerical_phases(
         internal_state = internal_state_lower_path[-1],
     )
 
-    # Both arms have to stay between the lower laser (or the retro-reflection mirror) and the upper laser until the detection. Outside, the light cannot reach the atoms,
-    # so the phase has no meaning. With the finite speed of light, photon_atom_interaction_time already stops the calculation at a pulse that cannot reach an atom;
-    # this check also covers the calculation without it and the propagation between the pulses.
+    """ Both arms have to stay between the lower laser (or the retro-reflection mirror) and the upper laser until the detection, else we raise an AtomOutsideBaselineError.
+    Outside, the light cannot reach the atoms, so the phase has no meaning. With the finite speed of light, photon_atom_interaction_time already stops the calculation
+    at a pulse that cannot reach an atom; this check also covers the calculation without it, the propagation between the pulses and the propagation until the detection.
+    We check initial_height and the heights at the ends of all steps. Since the acceleration points down, the lowest point of a step is one of its ends. The highest point
+    can lie above both ends by up to g h^2 / 8 (h: length of the step), i.e. 1.2e-6 m for h = 1 ms; the check does not resolve this. """
     for arm, heights in (("upper", upper_heights_numerics), ("lower", lower_heights_numerics)):
         lowest_height = min([initial_height] + [entry[0] for entry in heights])
         highest_height = max([initial_height] + [entry[0] for entry in heights])
@@ -3958,11 +3986,14 @@ def numerical_phases(
     # ~~~ Kick phase ~~~
     # ~~~~~~~~~~~~~~~~~~
 
-    # Final temporal kick phase
+    """ Kick phase: the laser phases imprinted on both arms at all pulses, upper minus lower arm.
+    Temporal part (- w t of the light, see the temporal kick phases of the pulses): only with the finite speed of light. Without it, both lists are empty and the sum is zero. """
     temporal_kick_phase = sum(upper_temporal_kick_phase_list) - sum(lower_temporal_kick_phase_list)
 
-    # Final spatial kick phase
+    """ Spatial part (k z at the interaction heights, see the spatial kick phases of the pulses). """
     spatial_kick_phase = sum(upper_spatial_kick_phase_list) - sum(lower_spatial_kick_phase_list)
+
+    """ kick_phase_jitter collects the noise of all pulses (mirror jitter and laser phase noise), already as upper minus lower arm. """
 
     """ The kick phase also holds the carrier phase of the lasers at the emissions (laser_carrier_kick_phase, see laser_carrier_phase).
     Note (previous version): It was spatial_kick_phase + temporal_kick_phase + kick_phase_jitter, i.e. the laser phase at each emission was zero. """
@@ -3972,7 +4003,11 @@ def numerical_phases(
     # ~~~ Separation phase ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~
 
-    # Calculation of the separation phase
+    """ Separation phase: At the detection, the arms are at different heights z_upper and z_lower. Each wave packet carries the phase p (z - z_arm) / hbar relative to its center,
+    and we compare both at the midpoint (z_upper + z_lower) / 2. Upper minus lower arm, this gives p_mean (z_lower - z_upper) / hbar with the mean momentum
+    p_mean = m (v_upper + v_lower) / 2, i.e. separation * aver_output_velocity / hbar_over_m.
+    NOTE: The momentum uses the ground state mass m. If both arms end in the excited state, the momentum is m (1 + clock_mass_gain) v, and the separation phase misses
+    the factor 1 + clock_mass_gain (relative 2.2e-11 for the Sr clock transition). The interferometers of geometries.py (mach_zehnder, create_MZI) end both arms in the ground state. """
     aver_output_velocity = (upper_velocities_numerics[-1] + lower_velocities_numerics[-1]) / 2
     separation = lower_heights_numerics[-1][0] - upper_heights_numerics[-1][0]
 
@@ -3981,6 +4016,9 @@ def numerical_phases(
     # ~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~ Propagation phase ~~~
     # ~~~~~~~~~~~~~~~~~~~~~~~~~
+
+    """ Propagation phase: the difference of the actions of both arms along their stored trajectories, in units of hbar. We define the potential and the Lagrangian per mass
+    and integrate the Lagrangian along each step of each arm with Simpson's rule (action_per_mass). """
 
     def potential_energy_per_mass(height: Decimal, absolute_time: Decimal) -> Decimal:
 
@@ -4047,18 +4085,18 @@ def numerical_phases(
                     tungsten_positions = tungsten_positions,
                     test_mass = test_mass
                 )
-                # Within the step, atom_trajectory moves the atom on the parabola z(t) = z_s + v_s t - a t^2 / 2, v(t) = v_s - a t.
-                # The lists only hold the end of each step, and directly after a pulse the kicked start velocity is not stored at all.
-                # z_e = z_s + v_s h - a h^2 / 2 therefore gives the start velocity v_s = (z_e - z_s) / h + a h / 2.
+                """ Within the step, atom_trajectory moves the atom on the parabola z(t) = z_s + v_s t - a t^2 / 2, v(t) = v_s - a t.
+                The lists only hold the end of each step, and directly after a pulse the kicked start velocity is not stored at all.
+                z_e = z_s + v_s h - a h^2 / 2 therefore gives the start velocity v_s = (z_e - z_s) / h + a h / 2. """
                 start_velocity = (end_height - start_height) / step + acceleration * step / 2
                 half_step = step / 2
                 mid_height = start_height + start_velocity * half_step - acceleration * half_step ** 2 / 2
                 mid_potential = potential_energy_per_mass(height = mid_height, absolute_time = start_time + half_step)
                 end_potential = potential_energy_per_mass(height = end_height, absolute_time = start_time + step)
 
-                # The excited state has the mass m (1 + clock_mass_gain), i.e. L = m (1 + clock_mass_gain) (v^2 / 2 - phi) - m clock_mass_gain c^2 without the constant - m c^2.
-                # The action is divided by the ground state mass m, so the factor (1 + clock_mass_gain) remains. It is constant within a step, since the internal state only changes at the pulses.
-                # Note (previous version): mass_factor = 1 + clock_mass_gain if internal_state == "e" else Decimal(1), with the full rest energy - c^2 in lagrangian_per_mass.
+                """ The excited state has the mass m (1 + clock_mass_gain), i.e. L = m (1 + clock_mass_gain) (v^2 / 2 - phi) - m clock_mass_gain c^2 without the constant - m c^2.
+                The action is divided by the ground state mass m, so the factor (1 + clock_mass_gain) remains. It is constant within a step, since the internal state only changes at the pulses.
+                Note (previous version): mass_factor = 1 + clock_mass_gain if internal_state == "e" else Decimal(1), with the full rest energy - c^2 in lagrangian_per_mass. """
                 if internal_state == "e":
                     mass_gain = clock_mass_gain
 
@@ -4067,12 +4105,12 @@ def numerical_phases(
 
                 mass_factor = 1 + mass_gain
 
-                # Simpson's rule for the integral of L / m over the step of length h: h / 6 * (f(0) + 4 f(h / 2) + f(h)), with f(t) = v(t)^2 / 2 - phi(z(t)).
-                # The three nodes are the start (v_s, phi(z_s)), the middle (v_s - a h / 2, phi(z(h / 2))) and the end (v_s - a h, phi(z_e)) of the parabola.
-                # The rule is exact for polynomials up to degree 3: In a homogeneous field, f(t) is quadratic in t and the integral is exact for any step length.
-                # With a gravity gradient, - Gamma z^2 / 2 adds a term of degree 4, and the error per step is of order h^5.
-                # The former sum of L(end) * h, i.e. only the last node with the weight h, was first order in the time step.
-                # The extra rest energy of the excited state is constant within the step, so its integral is - mass_gain c^2 h.
+                """ Simpson's rule for the integral of L / m over the step of length h: h / 6 * (f(0) + 4 f(h / 2) + f(h)), with f(t) = v(t)^2 / 2 - phi(z(t)).
+                The three nodes are the start (v_s, phi(z_s)), the middle (v_s - a h / 2, phi(z(h / 2))) and the end (v_s - a h, phi(z_e)) of the parabola.
+                The rule is exact for polynomials up to degree 3: In a homogeneous field, f(t) is quadratic in t and the integral is exact for any step length.
+                With a gravity gradient, - Gamma z^2 / 2 adds a term of degree 4, and the error per step is of order h^5.
+                The former sum of L(end) * h, i.e. only the last node with the weight h, was first order in the time step.
+                The extra rest energy of the excited state is constant within the step, so its integral is - mass_gain c^2 h. """
                 action += mass_factor * step / 6 * (
                     lagrangian_per_mass(velocity = start_velocity, potential = start_potential)
                     + 4 * lagrangian_per_mass(velocity = start_velocity - acceleration * half_step, potential = mid_potential)
@@ -4085,18 +4123,23 @@ def numerical_phases(
                 start_potential = end_potential
 
             elif end_height != start_height:
+                """ A step of length zero (e.g. the state directly after the last pulse) adds nothing to the action.
+                If it still changes the height, the next step starts from the potential at the new height. """
                 start_potential = potential_energy_per_mass(height = end_height, absolute_time = start_time)
 
             start_height, start_time = end_height, start_time + step
 
         return action
 
-    # The propagation phase is the difference of the actions of both arms, in units of hbar (the prefactor m / hbar was left out of the Lagrangian).
+    """ The propagation phase is the difference of the actions of both arms, in units of hbar (the prefactor m / hbar was left out of the Lagrangian). """
     propagation_phase = (action_per_mass(heights = upper_heights_numerics) - action_per_mass(heights = lower_heights_numerics)) / hbar_over_m
 
     if print_trajectory:
+        """ Plot of both trajectories (upper arm black, lower arm red) over the time since the emission of the first pulse: the start at initial_height and the heights
+        at the ends of all steps. We import matplotlib only here, so that numerical_phases needs it only for this plot. """
         import matplotlib.pyplot as mpl
 
+        """ Time at the end of each step, counted from the emission of the first pulse. """
         upper_plot_times = [0.0]
         upper_time = Decimal(0)
         for time_index in range(len(upper_heights_numerics)):
@@ -4134,6 +4177,7 @@ def numerical_phases(
 
         mpl.show()
 
+    """ The three phases and both trajectories, see Returns in the docstring. """
     #print("Prop, Sep, Kick: ", propagation_phase, separation_phase, full_kick_phase)
     return [
         propagation_phase,
