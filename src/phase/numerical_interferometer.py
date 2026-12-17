@@ -796,11 +796,11 @@ def split_lmt_pulses(
 @accept_deprecated_gravity_model_names
 @_with_phase_precision
 def numerical_phases(
-    # Interferometer class object of interest.
+    # Interferometer geometry: pulse times, momentum transfers, internal states, light pulses (LightPulse: interaction type, k-vector, light direction, detuning), lasers and noise sources.
     interferometer: Interferometer,
-    # Height of the atoms at the start of the interferometer sequence at t=0.
+    # Height of the atoms in m when the sequence starts (t = absolute_time_offset), before the first pulse reaches them.
     initial_height: Decimal | float | int,
-    # Velocity of the atoms at the start of the interferometer sequence at t=0.
+    # Velocity of the atoms in m/s (positive upwards) when the sequence starts.
     initial_velocity: Decimal | float | int,
     # Model of the gravitational field: "homogeneous" or "constant gradient" (not case-sensitive), see gravitational_model. It enters the potential (propagation phase) and the trajectories.
     gravity_model: GravityModel = "homogeneous",
@@ -810,7 +810,8 @@ def numerical_phases(
     # Time after the last laser pulse until the detection, counted from the interaction of the later arm with the last pulse. Both arms end at this time, the earlier arm catches up.
     # If zero, the detection happens directly after the last pulse interacted with both arms.
     detection_time: Decimal | float | int = Decimal(0),
-    # Time offset to let the AIF sequence not start at t=0, but at any other desired time, e.g. for time dependent signals such as gravitational waves or tides.
+    # Start time of the sequence in s. All time-dependent effects (laser phase noise, mirror jitter, gravitational wave, GGN) and the carrier phase of the lasers
+    # (zero at t = 0, see laser_carrier_phase) are evaluated at the absolute time.
     absolute_time_offset: Decimal | float | int = Decimal(0),
     # Random phases of the laser phase noise, one per line of the laser phase noise model (see laser_phase_noise_model). Only used if "Laser Phase" is in the noise list of the interferometer.
     # If None, the laser has no phase noise. For two-photon pulses, these are the random phases of laser 1 (the retro-reflected beam).
@@ -818,40 +819,69 @@ def numerical_phases(
     # Two-photon pulses: random phases of laser 2 (the direct beam), one per line of the same laser phase noise model. Both lasers are independent and follow the same PSD.
     # Needed for two-photon pulses with laser phase noise, if random_phases_laser_noise is given. Not used for single photon pulses.
     random_phases_laser_noise_2: list | None = None,
-    # Random phases of the mirror jitter (vibrations of the retro-reflection mirror), one per line of the vibration spectrum (see gravitational_model). Only used if "Mirror Jitter" is in the noise list.
-    # If None, the mirror does not move.
+    # Random phases of the mirror jitter (vibrations of the retro-reflection mirror), one per line of the vibration spectrum (see create_displacement_noise_at_time).
+    # Only used if "Mirror Jitter" is in the noise list, and only for two-photon pulses (single photon pulses do not use the mirror). If None, the mirror does not move.
     random_phases_mirror_jitter: list | None = None,
-    # Additional global acceleration in m/s^2, e.g. the tides of the Sun and the Moon (see earth_moon_gravity_model). Positive values increase g.
+    # Additional global acceleration in m/s^2, e.g. the tides of the Sun and the Moon (see earth_moon_gravity_model). Positive values increase g. It enters the trajectories and the potential.
     add_gravity: Decimal | float | int | None = None,
-    # Possibility to insert a gravitational wave in the form of a GravWave class object.
+    # Gravitational wave (GravWave object). It stretches the heights of the lasers and of the atoms as seen by the light, i.e. the light travel times.
     gw: GravWave = zeroGW,
     # Gravitational acceleration in m/s^2 and vertical gravity gradient in 1/s^2 (the latter only for the model "constant gradient"). Default: standard gravity and the free-air gradient.
     g: Decimal | float | int = DEFAULT_G,
     gravity_gradient: Decimal | float | int = DEFAULT_GRAVITY_GRADIENT,
-    # Two Booleans to decide whether we include the FSL contribution and the Doppler effect in the calculation or not. Mostly used for debugging.
+    # Finite speed of light (light travel times from the lasers to the atoms, LMT as one pulse per photon momentum) and Doppler tuning of the laser frequency of each pulse
+    # (see doppler_shift_pulse), which also enters the kicks. Switching them off is mostly used for debugging and analytical comparisons.
     include_FSL_contribution: bool = True,
     include_Doppler_effect: bool = True,
-    # Clock Interferometry True or False
+    # Internal states (clock interferometry): the extra rest energy hbar clock_frequency of the excited state in the propagation phase and the carrier phase of the lasers
+    # (see laser_carrier_phase). Required for single photon transitions with the finite speed of light.
+    # NOTE: The larger mass m (1 + clock_mass_gain) of the excited state enters the kicks and the kinetic and potential energy of the propagation phase also without it.
     include_internal_state_changes: bool = False,
-    # Tungsten test mass type
+    # Test mass configuration (e.g. the tungsten masses of Stanford), see phase/gravitational_model/tungsten_masses.py. Needs tungsten_positions.
     test_mass: TestMass | None = None,
-    # Tungsten mass positions for the calculation of the gravitational effect from the tungsten masses. This is a list of the heights of the tungsten masses, if they are included in the calculation.
+    # Heights of the test masses in m (a list or a single height). Needs test_mass.
     tungsten_positions: list | float | None = None,
-    # If True, only the gravity of the test masses (and the GGN) is taken into account. Used to isolate the test mass signal.
+    # True: The propagation phase contains only the potential of the test masses (and GGN), without the kinetic energy and the background field
+    # (with internal states, the extra rest energy of the excited state remains). The trajectories still use the full field. Isolates the test mass contribution to the propagation phase.
     only_tungsten: bool = False,
-    # If True, the trajectories of both arms are plotted.
+    # Plot both trajectories after the calculation (matplotlib, blocks until the window is closed).
     print_trajectory: bool = False,
-    # Gravity gradient noise in the form of a GGN_Noise_Model class object. If None, there is no GGN.
+    # Gravity gradient noise (GGN_Noise_Model), added to the potential of the propagation phase, not to the trajectories. None means no GGN.
     GGN_noise: GGN_Noise_Model | None = None,
-    # Reference height in m of the GGN model "underground", see gravity_gradient_noise_potential.
+    # Height of the surface in m in the coordinates of the interferometer, for the GGN model "underground" (depth z_offset - z), see gravity_gradient_noise_potential.
     z_offset: float = 10.0,
     # Number of time steps of each free propagation between two pulses, see below.
     time_discretization: int = 1000
 ) -> list:
 
-    """Initialisation: Data format.
-    Get the needed parameters from the input of the function.
-    First bring needed parameters into the Decimal format."""
+    """Numerical phase of an interferometer, given its geometry and the initial conditions of the atoms.
+
+    Conventions: z points upwards, heights in m, times in s, velocities in m/s, phases in rad. The phase difference is always upper arm minus lower arm.
+    The lasers run continuously, and their carrier phase is zero at t = 0 (see laser_carrier_phase).
+
+    The calculation goes pulse by pulse:
+    0. With the finite speed of light, LMT pulses are split into one pulse per photon momentum (split_lmt_pulses).
+    1. First pulse: light travel time to the atoms (FSL), kick velocities, imprinted laser phase and noise.
+    2. Free propagation of both arms in time_discretization steps.
+    3. Middle pulses (each arm separately, since the arms are at different heights) and the following free propagations.
+    4. Last pulse, then the propagation of both arms until the detection (detection_time).
+    5. Kick, separation and propagation phase from the stored trajectories and kick phases.
+
+    Returns:
+        list: [propagation phase, separation phase, kick phase, upper trajectory, lower trajectory].
+            The phases are Decimal in rad. Each trajectory is a list of [height at the end of a step, length of the step, internal state during the step], starting at initial_height.
+            The first entry is the state at the first pulse, after the light travel time (a step of zero length without the finite speed of light).
+
+    Raises:
+        AtomOutsideBaselineError (a ValueError): If an arm leaves the baseline between the lower laser (or the retro-reflection mirror) and the upper laser before the detection.
+            With the finite speed of light, the light then cannot reach the atom at the next pulse (photon_atom_interaction_time). With and without it, the trajectories are checked.
+        ValueError: If the input is inconsistent, e.g. different k-vectors per pulse, an unknown noise source, a negative detection time or single photon pulses
+            with the finite speed of light that do not fit the internal states (see validate_single_photon_pulses_with_fsl).
+    """
+
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # ~~~ Inputs as Decimal, validation ~~~
+    # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
     initial_height = Decimal(initial_height)
     initial_velocity = Decimal(initial_velocity)
@@ -940,7 +970,8 @@ def numerical_phases(
         else:
             steps_per_interval.append(max(1, math.ceil(time_discretization * interval_length_num[index] / original_interval_lengths[index])))
 
-    """ Extracting local variables out of the interferometer object. """
+    """ Local copies of the interferometer properties (with the finite speed of light, those of the split sequence). The lists of momenta (in units of hbar k_eff)
+    and internal states ("g" or "e") have one entry per free propagation and one before the first pulse, i.e. P + 1 entries for P pulses. Index i is the state before pulse i. """
     momentum_quanta_upper_path = interferometer.upper_momentum
     momentum_quanta_lower_path = interferometer.lower_momentum
     internal_state_upper_path = interferometer.upper_internal_state
@@ -975,8 +1006,8 @@ def numerical_phases(
             laser_direction.append(light_pulse.direction.lower())
 
     hbar = spc.hbar  # Planck's constant over 2 pi in SI units.
-    hbar_over_m = Decimal(hbar / (nucleon_number * spc.proton_mass))  # hbar/m in SI units for the atomic species of interest, given the nucleon number.
-    recoil_frequency = Decimal(hbar_over_m * k_effective ** 2 / 2)  # Decimal(0)
+    hbar_over_m = Decimal(hbar / (nucleon_number * spc.proton_mass))  # hbar/m in SI units. The atomic mass is approximated by nucleon_number proton masses.
+    recoil_frequency = Decimal(hbar_over_m * k_effective ** 2 / 2)  # Recoil frequency hbar k_eff^2 / (2 m) in rad/s, enters the Doppler correction of the kicks of two-photon pulses.
 
     """ Including noise sources:
     Noise list convention includes "Mirror Jitter" and "Laser Phase"; fluctuations of the gravitational field are included via GGN_noise.
@@ -1034,10 +1065,11 @@ def numerical_phases(
     else:
         add_acceleration = Decimal(add_gravity)
 
-    """ The clock_mass_gain is the increase of the atomic rest mass due to the internal energy of the excited state. """
+    """ The clock_mass_gain is the relative increase of the atomic rest mass in the excited state, hbar clock_frequency / (m c^2) (dimensionless). """
     clock_mass_gain = Decimal(clock_freq) * hbar_over_m * Decimal(c) ** -2
 
-    """ Here we will list the number of transferred quanta in each pulse sequence.
+    """ Momentum transfer of each pulse to each arm, in units of hbar k_eff: difference of the momenta after and before the pulse,
+    multiplied by (1 + detuning) of the pulse (the relative detuning changes the photon momentum). One entry per pulse.
     First for the upper path. """
     trans_momentum_upper_path = list[Decimal]()
     for index in range(len(momentum_quanta_upper_path) - 1):
@@ -1123,8 +1155,9 @@ def numerical_phases(
     for index in range(len(reference_velocity_pulse)):
         doppler_shift_pulse.append(reference_velocity_pulse[index] / c)
 
-    """ Intermediate function to numerically calculate the velocity kick due to the photon momentum transfer.
+    """ Velocity kick per unit momentum transfer (hbar k_eff): hbar / m (k_eff (1 - v^2 / (2 c^2)) + recoil_frequency v / c^2), divided by (1 + clock_mass_gain) for an atom in the excited state.
     Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included.
+    Without the Doppler effect (include_Doppler_effect = False), v = 0, i.e. the kick is hbar k_eff / m (in the ground state).
     Used for the spatial kick phase of two-photon pulses, single photon pulses use single_photon_spatial_kick_phase and single_photon_kick_velocity. """
 
     def doppler_and_mass_corrected_kick_velocity(
@@ -1425,9 +1458,11 @@ def numerical_phases(
 
         return (photon_momentum - velocity * (mass_after - mass_before)) / mass_after
 
+    # Absolute times of both arms. They differ after the first pulse, since the light reaches the arms at different times.
     abs_time_upper = absolute_time_offset
     abs_time_lower = absolute_time_offset
 
+    # Spatial (k z) and temporal (- omega t) laser phase imprinted on each arm, one entry per pulse. Their sums give the kick phase, together with the carrier phase below.
     upper_spatial_kick_phase_list = list()
     upper_temporal_kick_phase_list = list()
     lower_spatial_kick_phase_list = list()
