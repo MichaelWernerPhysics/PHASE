@@ -1644,7 +1644,8 @@ def gradiometer_gravitational_wave_response(
 ''' Absolute gravitational wave response of a gradiometer, set up as in Fig. 3 of Werner, Alibabaei and Gaaloul, "Terrestrial gravitational wave detection with atom interferometers", doi:10.48550/arXiv.2609.01227:
 Sr clock transition (698 nm), Q = 5 diamonds, n = 1, T = 0.5 s, f = 1 Hz, both ensembles separated by L = 69.3274 m. The strain h sin(w t + pi/2) gives the full response on resonance,
 2 Q n k h L sinc(n w L / 2c) cos(w (n - 1) L / 2c) cos(w L / 2c). Both light directions give the same magnitude, the response has the opposite sign of the momentum transfer.
-The sum of the propagation, separation and kick phase agrees with the formula to 5e-12 (light up) and 5e-11 (light down) with 100 time steps, to 8e-12 and 6e-11 with 1000 time steps.
+The sum of the propagation, separation and kick phase agrees with the formula to 7e-12 (light up) and 5e-11 (light down), with 100 and with 1000 time steps.
+These relative deviations scale with the strain (checked from h = 1e-21 to h = 1e-9).
 Their split is bookkeeping:
 - The kick phase does not see the wave, since the imprinted phase is the laser phase at the emission.
 - The separation phase carries the part s v_end / (n c) of the response (s = +1 for light up, -1 for light down; v_end = v0 - 2 Q g T is the velocity at the last pulse, about - v0).
