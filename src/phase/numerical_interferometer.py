@@ -2076,9 +2076,9 @@ def numerical_phases(
 
                 """ Now the photon travels from the lower mirror up to the atom, which takes some additional time depending on the atom's position and velocity at this time.
                 We add it to both time counters of the upper arm.
-                NOTE: photon_atom_interaction_time is called twice with the same arguments, once for each counter (the first beam splitter calls it once and stores the result).
-                Both calls give the same time, the second one only costs run time. """
-                relative_time_counter_upper_path += photon_atom_interaction_time(
+                Note (previous version): photon_atom_interaction_time was called twice with the same arguments, once for each counter. Both calls gave the same time,
+                the second one only cost run time: almost half of it for LMT sequences with the finite speed of light, where the photon search dominates. """
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
                     target_height = atom_height_upper_path,
@@ -2090,17 +2090,8 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-                abs_time_upper += photon_atom_interaction_time(
-                    photon_start_height = current_lower_laser_height,
-                    light_direction = "up",
-                    target_height = atom_height_upper_path,
-                    target_velocity = atom_vel_upper_path,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_upper,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+                relative_time_counter_upper_path += time_delta
+                abs_time_upper += time_delta
 
             elif interaction_type[index + 1] == "Single_Photon":
                 """ In a single photon process, the photon travels directly from the upper laser down to the atom or from the lower laser up to the atom, depending on the light direction of this pulse.
@@ -2275,9 +2266,8 @@ def numerical_phases(
                 """ Lower laser height (the mirror) at the time of the reflection, as for the upper path. """
                 current_lower_laser_height = lower_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_lower) / 2)
 
-                """ Now the photon travels from the lower mirror up to the atom. We add this time to both time counters of the lower arm
-                (photon_atom_interaction_time is called twice, see the NOTE for the upper path). """
-                relative_time_counter_lower_path += photon_atom_interaction_time(
+                """ Now the photon travels from the lower mirror up to the atom. We add this time to both time counters of the lower arm, as for the upper path. """
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
                     target_height = atom_height_lower_path,
@@ -2289,18 +2279,8 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-
-                abs_time_lower += photon_atom_interaction_time(
-                    photon_start_height = current_lower_laser_height,
-                    light_direction = "up",
-                    target_height = atom_height_lower_path,
-                    target_velocity = atom_vel_lower_path,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_lower,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+                relative_time_counter_lower_path += time_delta
+                abs_time_lower += time_delta
 
 
             elif interaction_type[index + 1] == "Single_Photon":
@@ -2894,14 +2874,13 @@ def numerical_phases(
         elif interaction_type[-1] == "Single_Photon":
             """ In a single photon process, the photon travels directly from the upper laser down to the atom or from the lower laser up to the atom, depending on the light direction of this pulse.
             Note that the light direction is not the direction of the atomic kick: Stimulated emission kicks the atom against the light.
-            The photon starts at the emission of the pulse, when the atom is at its (stretched) height at the end of the last segment.
-            NOTE: Here, photon_atom_interaction_time is called twice with the same arguments, once for each counter (as for two-photon middle pulses, see there). """
+            The photon starts at the emission of the pulse, when the atom is at its (stretched) height at the end of the last segment. We add the travel time to both time counters of the upper arm. """
             atom_height = virtual_upper_atomic_height
             atom_vel = atom_vel_upper_path_before
 
             if laser_direction[-1] == "down":
                 """ The photon travels from the upper laser down to the atom, which takes some time depending on the atom's position and velocity at this time. """
-                relative_time_counter_upper_path += photon_atom_interaction_time(
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_upper_laser_height,
                     light_direction = "down",
                     target_height = atom_height,
@@ -2913,24 +2892,14 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-
-                abs_time_upper += photon_atom_interaction_time(
-                    photon_start_height = current_upper_laser_height,
-                    light_direction = "down",
-                    target_height = atom_height,
-                    target_velocity = atom_vel,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_upper,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+                relative_time_counter_upper_path += time_delta
+                abs_time_upper += time_delta
 
 
 
             elif laser_direction[-1] == "up":
                 """ The photon travels from the lower laser up to the atom, which takes some time depending on the atom's position and velocity at this time. """
-                relative_time_counter_upper_path += photon_atom_interaction_time(
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
                     target_height = atom_height,
@@ -2942,18 +2911,8 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-
-                abs_time_upper += photon_atom_interaction_time(
-                    photon_start_height = current_lower_laser_height,
-                    light_direction = "up",
-                    target_height = atom_height,
-                    target_velocity = atom_vel,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_upper,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+                relative_time_counter_upper_path += time_delta
+                abs_time_upper += time_delta
 
 
 
@@ -3082,9 +3041,8 @@ def numerical_phases(
             """ Lower laser height (the mirror) at the time of the reflection, as for the upper path. """
             current_lower_laser_height = lower_laser_height * (Decimal(1) + GW_strain(gw = gw, time = abs_time_lower) / 2)
 
-            """ Now the photon travels from the lower mirror up to the atom. We add this time to both time counters of the lower arm
-            (NOTE: Unlike for the upper arm, photon_atom_interaction_time is called twice here, see the middle pulses). """
-            relative_time_counter_lower_path += photon_atom_interaction_time(
+            """ Now the photon travels from the lower mirror up to the atom. We add this time to both time counters of the lower arm, as for the upper path. """
+            time_delta = photon_atom_interaction_time(
                 photon_start_height = current_lower_laser_height,
                 light_direction = "up",
                 target_height = atom_height_lower_path,
@@ -3096,18 +3054,8 @@ def numerical_phases(
                 gravity_gradient = gravity_gradient,
             )
 
-
-            abs_time_lower += photon_atom_interaction_time(
-                photon_start_height = current_lower_laser_height,
-                light_direction = "up",
-                target_height = atom_height_lower_path,
-                target_velocity = atom_vel_lower_path,
-                trajectory_gravity_model = trajectory_gravity_model,
-                absolute_time = abs_time_lower,
-                add_acceleration = add_acceleration,
-                g = g,
-                gravity_gradient = gravity_gradient,
-            )
+            relative_time_counter_lower_path += time_delta
+            abs_time_lower += time_delta
 
 
 
@@ -3119,7 +3067,7 @@ def numerical_phases(
 
             if laser_direction[-1] == "down":
                 """ The photon travels from the upper laser down to the atom, which takes some time depending on the atom's position and velocity at this time. """
-                relative_time_counter_lower_path += photon_atom_interaction_time(
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_upper_laser_height,
                     light_direction = "down",
                     target_height = atom_height,
@@ -3130,21 +3078,13 @@ def numerical_phases(
                     g = g,
                     gravity_gradient = gravity_gradient,
                 )
-                abs_time_lower += photon_atom_interaction_time(
-                    photon_start_height = current_upper_laser_height,
-                    light_direction = "down",
-                    target_height = atom_height,
-                    target_velocity = atom_vel,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_lower,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+
+                relative_time_counter_lower_path += time_delta
+                abs_time_lower += time_delta
 
             elif laser_direction[-1] == "up":
                 """ The photon travels from the lower laser up to the atom, which takes some time depending on the atom's position and velocity at this time. """
-                relative_time_counter_lower_path += photon_atom_interaction_time(
+                time_delta = photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
                     target_height = atom_height,
@@ -3156,18 +3096,8 @@ def numerical_phases(
                     gravity_gradient = gravity_gradient,
                 )
 
-
-                abs_time_lower += photon_atom_interaction_time(
-                    photon_start_height = current_lower_laser_height,
-                    light_direction = "up",
-                    target_height = atom_height,
-                    target_velocity = atom_vel,
-                    trajectory_gravity_model = trajectory_gravity_model,
-                    absolute_time = abs_time_lower,
-                    add_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
+                relative_time_counter_lower_path += time_delta
+                abs_time_lower += time_delta
 
 
             else:
