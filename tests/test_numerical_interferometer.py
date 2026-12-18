@@ -282,35 +282,181 @@ def test_atom_step_is_velocity_verlet_in_a_gravity_gradient(time_step):
     assert relative_deviation(value = exact_velocity - end_velocity, reference = velocity_error) < 10 ** -6
 
 
+''' Note (previous version): The flight time was searched in steps down to 1e-37 s, and the test allowed 1e-36 s. '''
 def test_photon_travel_time_through_full_baseline():
-    travel_time = ni.propagation_time_photon_full_baseline(height_upper = Decimal(11), height_lower = Decimal(-1), time_counter = Decimal(0))
+    travel_time = ni.propagation_time_photon_full_baseline(height_upper = Decimal(11), height_lower = Decimal(-1))
 
-    assert abs(travel_time - Decimal(12) / c) < Decimal("1e-36")
+    assert abs(travel_time - Decimal(12) / c) < Decimal("1e-50")
 
 
-''' A photon meets a falling atom. The interaction time is the root of a quadratic equation, which the bisection-like search in photon_atom_interaction_time has to reproduce down to the smallest time step of 1e-37 s. '''
+''' A photon meets a falling atom. The interaction time is the root of a quadratic equation, which photon_atom_interaction_time solves in a form without cancellation.
+The test takes the textbook form of the root, which loses about 15 digits by cancellation, at 80 digits. Both agree to 4e-53 s (the 45 digits of the phases).
+Note (previous version): photon_atom_interaction_time searched the root in steps down to 1e-37 s, and the test allowed 1e-36 s. '''
 def test_photon_atom_interaction_time_downwards_photon():
     laser_height, atom_height, atom_velocity = Decimal(11), Decimal(5), Decimal(3)
 
     # laser_height - c t = atom_height + atom_velocity t - g t^2 / 2
-    a, b, c0 = DEFAULT_G / 2, - (c + atom_velocity), laser_height - atom_height
-    exact_time = (- b - (b * b - 4 * a * c0).sqrt()) / (2 * a)
+    with localcontext(prec = 80):
+        a, b, c0 = DEFAULT_G / 2, - (c + atom_velocity), laser_height - atom_height
+        exact_time = (- b - (b * b - 4 * a * c0).sqrt()) / (2 * a)
 
     numerical_time = ni.photon_atom_interaction_time(photon_start_height = laser_height, light_direction = "down", target_height = atom_height, target_velocity = atom_velocity, trajectory_gravity_model = "homogeneous")
 
-    assert abs(numerical_time - exact_time) < Decimal("1e-36")
+    assert abs(numerical_time - exact_time) < Decimal("1e-50")
 
 
 def test_photon_atom_interaction_time_upwards_photon():
     mirror_height, atom_height, atom_velocity = Decimal(-1), Decimal(5), Decimal(3)
 
     # mirror_height + c t = atom_height + atom_velocity t - g t^2 / 2
-    a, b, c0 = DEFAULT_G / 2, c - atom_velocity, mirror_height - atom_height
-    exact_time = (- b + (b * b - 4 * a * c0).sqrt()) / (2 * a)
+    with localcontext(prec = 80):
+        a, b, c0 = DEFAULT_G / 2, c - atom_velocity, mirror_height - atom_height
+        exact_time = (- b + (b * b - 4 * a * c0).sqrt()) / (2 * a)
 
     numerical_time = ni.photon_atom_interaction_time(photon_start_height = mirror_height, light_direction = "up", target_height = atom_height, target_velocity = atom_velocity, trajectory_gravity_model = "homogeneous")
 
-    assert abs(numerical_time - exact_time) < Decimal("1e-36")
+    assert abs(numerical_time - exact_time) < Decimal("1e-50")
+
+
+''' light_travel_step in a gravity gradient against the exact motion, for the light travel times of 30 m and 200 m of light path. With the accelerations at the start, in the middle
+and at the end of the step, the height agrees to the 45 digits (here 1e-43 m), and the velocity misses only - Gamma^2 v dt^4 / 72 from the height in the middle of the step
+(see light_travel_mid_acceleration), i.e. - 1.3e-40 m/s and - 2.7e-37 m/s, to 6e-5 and 4e-8.
+Note (previous version): The light travel steps used atom_step (velocity Verlet), which misses Gamma v dt^3 / 6 of the height and Gamma g dt^3 / 12 of the velocity,
+here 5.1e-27 m and 2.5e-27 m/s (30 m) and 1.5e-24 m and 7.6e-25 m/s (200 m). '''
+@pytest.mark.parametrize("time_step", [Decimal(10) ** -7, Decimal("6.7") * Decimal(10) ** -7])
+def test_light_travel_step_in_a_gravity_gradient(time_step):
+    start_height = Decimal(10)
+    start_velocity = Decimal(10)
+
+    """ Exact motion in the constant gradient. """
+    with localcontext(prec = 80):
+        w = DEFAULT_GRAVITY_GRADIENT.sqrt()
+        cosh = ((w * time_step).exp() + (- w * time_step).exp()) / 2
+        sinh = ((w * time_step).exp() - (- w * time_step).exp()) / 2
+        exact_height = DEFAULT_G / DEFAULT_GRAVITY_GRADIENT + (start_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * cosh + start_velocity / w * sinh
+        exact_velocity = (start_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * w * sinh + start_velocity * cosh
+        velocity_error = - DEFAULT_GRAVITY_GRADIENT ** 2 * start_velocity * time_step ** 4 / 72
+
+    height_and_velocity = ni.light_travel_step(
+        start_height = start_height,
+        start_velocity = start_velocity,
+        model = "constant gradient",
+        time_step = time_step,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0)
+    )
+
+    assert abs(height_and_velocity[0] - exact_height) < Decimal("1e-42")
+    assert relative_deviation(value = height_and_velocity[1] - exact_velocity, reference = velocity_error) < 10 ** -3
+
+
+''' In a homogeneous field without test masses, the corrections of light_travel_step vanish exactly, and it gives the same numbers as atom_step. '''
+@pytest.mark.parametrize("time_step", [Decimal(10) ** -7, Decimal(10) ** -3])
+def test_light_travel_step_is_atom_step_in_a_homogeneous_field(time_step):
+    settings: dict[str, Any] = dict(
+        start_height = Decimal(10),
+        start_velocity = Decimal(10),
+        model = "homogeneous",
+        time_step = time_step,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0)
+    )
+    light_travel = ni.light_travel_step(**settings)
+    velocity_verlet = ni.atom_step(**settings)
+
+    assert light_travel[0] == velocity_verlet[0]
+    assert light_travel[1] == velocity_verlet[1]
+
+
+''' In a gravity gradient, photon_atom_interaction_time lets the photon meet the atom where light_travel_step puts it, and numerical_phases places the atom with this step.
+Both agree to the 45 digits (here 2e-43 m). The travel time agrees with the exact meeting time (Newton's method on the exact motion, at 80 digits) to 1.1e-51 s,
+for 30 m and 200 m of light path, up and down.
+Note (previous version): The search stepped down to 1e-37 s along many atom_step steps and found the exact meeting time to 1e-37 s. numerical_phases then placed the atom
+with a single atom_step (velocity Verlet) over the travel time, which misses Gamma v t^3 / 6 of the height: Photon and placed atom were 5.1e-27 m (30 m) and 1.5e-24 m (200 m) apart. '''
+@pytest.mark.parametrize("direction", ["up", "down"])
+@pytest.mark.parametrize("light_path", [30, 200])
+def test_photon_atom_interaction_time_in_a_gravity_gradient(direction, light_path):
+    atom_height = Decimal(10)
+    atom_velocity = Decimal(10)
+    if direction == "up":
+        photon_height = atom_height - light_path
+        direction_value = 1
+
+    else:
+        photon_height = atom_height + light_path
+        direction_value = -1
+
+    travel_time = ni.photon_atom_interaction_time(
+        photon_start_height = photon_height,
+        light_direction = direction,
+        target_height = atom_height,
+        target_velocity = atom_velocity,
+        trajectory_gravity_model = "constant gradient"
+    )
+
+    """ The photon meets the atom at the height of light_travel_step over the travel time. """
+    height_and_velocity = ni.light_travel_step(
+        start_height = atom_height,
+        start_velocity = atom_velocity,
+        model = "constant gradient",
+        time_step = travel_time,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0)
+    )
+    photon_height_at_meeting = ni.photon_trajectory(start_height = photon_height, direction = direction, time_step = travel_time)
+
+    assert abs(photon_height_at_meeting - height_and_velocity[0]) < Decimal("1e-40")
+
+    """ Exact meeting time in the constant gradient, by Newton's method from the travel time. """
+    with localcontext(prec = 80):
+        w = DEFAULT_GRAVITY_GRADIENT.sqrt()
+        exact_time = travel_time
+        for _ in range(3):
+            cosh = ((w * exact_time).exp() + (- w * exact_time).exp()) / 2
+            sinh = ((w * exact_time).exp() - (- w * exact_time).exp()) / 2
+            exact_height = DEFAULT_G / DEFAULT_GRAVITY_GRADIENT + (atom_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * cosh + atom_velocity / w * sinh
+            exact_velocity = (atom_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * w * sinh + atom_velocity * cosh
+            exact_photon_height = photon_height + direction_value * c * exact_time
+            exact_time = exact_time - (exact_photon_height - exact_height) / (direction_value * c - exact_velocity)
+
+        deviation = exact_time - travel_time
+
+    assert abs(deviation) < Decimal("1e-49")
+
+
+''' With a test mass, the search and the placement see the same accelerations: The photon meets the atom where light_travel_step puts it (to the 45 digits),
+here with the simplified Stanford mass at 4 m, the atom at 3.5 m and 10 m and 30 m of light path.
+Note (previous version): The search left out test masses, the placement did not. The photon missed the placed atom by about the test mass acceleration times t^2 / 2,
+here 1.8e-25 m (10 m) and 1.6e-24 m (30 m). '''
+@pytest.mark.parametrize("light_path", [10, 30])
+def test_photon_atom_interaction_time_with_a_test_mass(light_path):
+    test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0)
+    atom_height = Decimal("3.5")
+    atom_velocity = Decimal(10)
+    photon_height = atom_height - light_path
+
+    travel_time = ni.photon_atom_interaction_time(
+        photon_start_height = photon_height,
+        light_direction = "up",
+        target_height = atom_height,
+        target_velocity = atom_velocity,
+        trajectory_gravity_model = "constant gradient",
+        test_mass = test_mass,
+        tungsten_positions = [4.0]
+    )
+    height_and_velocity = ni.light_travel_step(
+        start_height = atom_height,
+        start_velocity = atom_velocity,
+        model = "constant gradient",
+        time_step = travel_time,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0),
+        test_mass = test_mass,
+        tungsten_positions = [4.0]
+    )
+    photon_height_at_meeting = ni.photon_trajectory(start_height = photon_height, direction = "up", time_step = travel_time)
+
+    assert abs(photon_height_at_meeting - height_and_velocity[0]) < Decimal("1e-40")
 
 
 @pytest.mark.parametrize("photon_height, direction", [(Decimal(1), "down"), (Decimal(9), "up")])
@@ -1391,8 +1537,11 @@ def test_gravitational_wave_without_strain_changes_nothing():
 
 ''' Precision of the propagation phase with internal states: The gravitational wave response of the gradiometer of Fig. 3 of Werner, Alibabaei and Gaaloul, doi:10.48550/arXiv.2609.01227
 (Sr, Q = 5, n = 1, T = 0.5 s, f = 1 Hz, L = 69.3274 m, see gradiometer_gravitational_wave_response) is linear in the strain down to h = 1e-24, i.e. a response of 6e-15 rad.
-Measured deviation from the response at h = 1e-15: 2.4e-8 (light up) and 6.7e-8 (light down), at h = 1e-27 still 8.1e-5 and 5.7e-6. Further down, the photon timing limits the response
-to about 1e-21 rad: photon_atom_interaction_time resolves the interaction time to 1e-37 s, i.e. 2.7e-22 rad of the clock frequency per pulse (h = 1e-30: 14 % and 9 %).
+Measured deviation from the response at h = 1e-15: 3.7e-14 (light up) and 2.4e-14 (light down). Further down, the 45 digits of the phases limit the response to about 1e-28 rad
+(h = 1e-27: 3.6e-11 and 1.6e-11, h = 1e-30: 3.1e-8 and 4.2e-8, h = 1e-33: 3.6e-6 and 2.6e-5).
+Note (previous version): photon_atom_interaction_time searched the interaction time in steps down to 1e-37 s, i.e. 2.7e-22 rad of the clock frequency per pulse.
+This limited the response to about 1e-21 rad: The deviation was 2.4e-8 (light up) and 6.7e-8 (light down) at h = 1e-24, 8.1e-5 and 5.7e-6 at h = 1e-27
+and 14 % and 9 % at h = 1e-30, and the test allowed 1e-6.
 Note (previous version): The Lagrangian contained the rest energy - c^2 of the atoms, about - 4.5e17 m^2/s for each arm of 2 Q T = 5 s. With 45 digits, the action of each arm was rounded
 to 1e-27 m^2/s, i.e. 1.38e-18 rad, and small responses were multiples of this step. The deviation was 5.8e-4 (light up) and 1.2e-3 (light down) at h = 1e-24,
 and h = 1e-27 and h = 1e-30 gave +2.8e-18 rad and +1.4e-18 rad instead of -6.2e-18 rad and -6.2e-21 rad (light up). '''
@@ -1433,7 +1582,7 @@ def test_clock_gradiometer_gravitational_wave_response_is_linear_down_to_small_s
         **settings
     ) - reference
 
-    assert relative_deviation(value = small_response / small_strain, reference = large_response / large_strain) < 10 ** -6
+    assert relative_deviation(value = small_response / small_strain, reference = large_response / large_strain) < 10 ** -12
 
 
 def gradiometer_gravitational_wave_response(

@@ -114,12 +114,6 @@ def _with_phase_precision[**P, R](function: Callable[P, R]) -> Callable[P, R]:
 # ~~~ Numerical Analysis ~~~
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-# Exponents of the time steps of the photon tracing (photon_atom_interaction_time, propagation_time_photon_full_baseline).
-# The search first steps in 10 ** -9 s, then refines by two orders of magnitude at a time down to 10 ** -37 s.
-# The photon path is resolved to c * 10 ** -37 s, i.e. about 3e-29 m.
-dt_list = [-9, -11, -13, -15, -17, -19, -21, -23, -25, -27, -29, -31, -33, -35, -37]
-
-
 # Speed of light in m/s (exact in SI units). An int, so that it combines with Decimal without float rounding.
 c = 299792458
 
@@ -227,7 +221,149 @@ def atom_step(
     return [end_height, end_velocity]
 
 
-# The smallest steps in dt_list must still advance the time even when these functions are called directly.
+def light_travel_mid_acceleration(
+    start_height: Decimal,
+    start_velocity: Decimal,
+    start_acceleration: Decimal,
+    model: GravityModel,
+    time_step: Decimal,
+    absolute_time: Decimal,
+    additional_acceleration: Decimal,
+    g: Decimal = DEFAULT_G,
+    gravity_gradient: Decimal = DEFAULT_GRAVITY_GRADIENT,
+    test_mass: TestMass | None = None,
+    tungsten_positions: list | float | None = None,
+) -> Decimal:
+
+    """Acceleration in the middle of a light travel step of length time_step dt (see light_travel_step), at the time t + dt / 2 and at the height z + v dt / 2 - a dt^2 / 8,
+    which the atom reaches after half the step with the acceleration a at the start held constant. In a gravity gradient Gamma, this height misses Gamma v dt^3 / 48,
+    which changes the acceleration only by Gamma^2 v dt^3 / 48.
+
+    Args:
+        start_height (Decimal): Height of the atom at the start of the step in m.
+        start_velocity (Decimal): Velocity of the atom at the start of the step in m/s (positive upwards).
+        start_acceleration (Decimal): Acceleration of model_g at the start of the step in m/s^2 (positive downwards).
+        model (GravityModel): Model of the background field, see gravitational_model.
+        time_step (Decimal): Length dt of the step in s.
+        absolute_time (Decimal): Time at the start of the step in s, for time-dependent accelerations.
+        additional_acceleration (Decimal): Additional homogeneous acceleration in m/s^2, see model_g (additional_global_acceleration).
+        g (Decimal): Gravitational acceleration of the background field in m/s^2, see model_g.
+        gravity_gradient (Decimal): Vertical gravity gradient in 1/s^2, see model_g (only for the model "constant gradient").
+        test_mass (TestMass | None): Test mass configuration (e.g. tungsten), or None.
+        tungsten_positions (list | float | None): Heights of the test masses in m, or None.
+
+    Returns:
+        Decimal: Acceleration in the middle of the step in m/s^2 (positive downwards).
+    """
+
+    half_step = time_step / 2
+    mid_height = start_height + start_velocity * half_step - start_acceleration * half_step ** 2 / 2
+
+    return model_g(
+        h = mid_height,
+        model = model,
+        absolute_time = absolute_time + half_step,
+        additional_global_acceleration = additional_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass
+    )
+
+
+def light_travel_step(
+    start_height: Decimal,
+    start_velocity: Decimal,
+    model: GravityModel,
+    time_step: Decimal,
+    absolute_time: Decimal,
+    additional_acceleration: Decimal,
+    g: Decimal = DEFAULT_G,
+    gravity_gradient: Decimal = DEFAULT_GRAVITY_GRADIENT,
+    test_mass: TestMass | None = None,
+    tungsten_positions: list | float | None = None,
+) -> list[Decimal]:
+
+    """Height and velocity of the atom after the light travel time of a pulse, i.e. from the emission of the pulse (or the reflection at the mirror) to the interaction.
+    numerical_phases takes the light travel time, up to about 10 ** -6 s, in a single step, and photon_atom_interaction_time lets the photon meet the atom where this step puts it.
+    The step therefore has to be more accurate than one step of atom_step (velocity Verlet): In a gravity gradient Gamma, velocity Verlet misses Gamma v dt^3 / 6 of the height
+    and Gamma g dt^3 / 12 of the velocity, e.g. 5 * 10 ** -27 m and 2.5 * 10 ** -27 m/s for the default gravity_gradient, v = 10 m/s and dt = 10 ** -7 s (a light path of 30 m).
+
+    We take the acceleration a at the start, a_mid in the middle (see light_travel_mid_acceleration) and a_end at the end of the step:
+    z' = z + v dt - (a + 2 a_mid) dt^2 / 6 and v' = v - (a + 4 a_mid + a_end) dt / 6.
+    The velocity is Simpson's rule for the integral of the acceleration, the height the corresponding rule for its integral weighted with dt - t.
+    Both are exact if the acceleration is a polynomial of degree 2 in the time along the step. In a gravity gradient, the remaining error is of order Gamma^2 v dt^5 for the height
+    and Gamma^2 v dt^4 for the velocity (see test_light_travel_step_in_a_gravity_gradient).
+    We write both as the velocity Verlet step of atom_step plus a correction with the differences of the accelerations. In a homogeneous field without test masses,
+    all three accelerations are equal, the corrections vanish exactly and the step gives the same numbers as atom_step.
+    The step evaluates model_g three times.
+
+    Note (previous version): The light travel steps used atom_step, i.e. one velocity Verlet step. numerical_phases passed the end of the step as absolute_time
+    (atom_step expects its start), which had no effect, since the accelerations of model_g do not depend on the time.
+
+    Args:
+        start_height (Decimal): Height of the atom at the start of the step in m.
+        start_velocity (Decimal): Velocity of the atom at the start of the step in m/s (positive upwards).
+        model (GravityModel): Model of the background field, see gravitational_model.
+        time_step (Decimal): Length dt of the step (the light travel time) in s.
+        absolute_time (Decimal): Time at the start of the step (the emission of the pulse) in s, for time-dependent accelerations.
+        additional_acceleration (Decimal): Additional homogeneous acceleration in m/s^2, see model_g (additional_global_acceleration).
+        g (Decimal): Gravitational acceleration of the background field in m/s^2, see model_g.
+        gravity_gradient (Decimal): Vertical gravity gradient in 1/s^2, see model_g (only for the model "constant gradient").
+        test_mass (TestMass | None): Test mass configuration (e.g. tungsten), or None.
+        tungsten_positions (list | float | None): Heights of the test masses in m, or None.
+
+    Returns:
+        list[Decimal]: [height in m, velocity in m/s (positive upwards)] of the atom after the step.
+    """
+
+    """ Accelerations at the start and in the middle of the step. """
+    start_acceleration = model_g(
+        h = start_height,
+        model = model,
+        absolute_time = absolute_time,
+        additional_global_acceleration = additional_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass
+    )
+    mid_acceleration = light_travel_mid_acceleration(
+        start_height = start_height,
+        start_velocity = start_velocity,
+        start_acceleration = start_acceleration,
+        model = model,
+        time_step = time_step,
+        absolute_time = absolute_time,
+        additional_acceleration = additional_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass,
+    )
+
+    """ Height after the step: the step of atom_step, - a dt^2 / 2, plus the correction - (a_mid - a) dt^2 / 3, i.e. - (a + 2 a_mid) dt^2 / 6 in total. """
+    end_height = start_height + start_velocity * time_step - Decimal(0.5) * start_acceleration * time_step ** 2 - (mid_acceleration - start_acceleration) * time_step ** 2 / 3
+
+    """ Acceleration at the end of the step: at the height after the step and the time t + dt. """
+    end_acceleration = model_g(
+        h = end_height,
+        model = model,
+        absolute_time = absolute_time + time_step,
+        additional_global_acceleration = additional_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass
+    )
+
+    """ Velocity after the step: the step of atom_step, - (a + a_end) dt / 2, plus the correction (a + a_end - 2 a_mid) dt / 3, i.e. - (a + 4 a_mid + a_end) dt / 6 in total. """
+    end_velocity = start_velocity - (start_acceleration + end_acceleration) / 2 * time_step + (start_acceleration + end_acceleration - 2 * mid_acceleration) * time_step / 3
+
+    return [end_height, end_velocity]
+
+
+# Both photon functions compute with the phase precision also when they are called directly.
 @_with_phase_precision
 def photon_atom_interaction_time(
     photon_start_height: Decimal,
@@ -239,15 +375,30 @@ def photon_atom_interaction_time(
     add_acceleration: Decimal = Decimal(0),
     g: Decimal = DEFAULT_G,
     gravity_gradient: Decimal = DEFAULT_GRAVITY_GRADIENT,
+    test_mass: TestMass | None = None,
+    tungsten_positions: list | float | None = None,
 ) -> Decimal:
 
     """Time until a photon, which starts at photon_start_height now, meets the falling atom (finite speed of light).
 
-    The photon and the atom move in steps dt. As long as the photon has not reached the atom after the next step, both advance by dt.
-    Then dt is refined to the next entry of dt_list (10 ** -9 s down to 10 ** -37 s), so the result is accurate to 10 ** -37 s.
-    For the step criterion, the atom moves linearly (z + v dt). Its actual motion during the light travel time uses atom_step (velocity Verlet)
-    with trajectory_gravity_model, add_acceleration, g and gravity_gradient only. Test masses are not included here
-    -- their effect on the light travel time, which is of order 10 ** -9 s for a 1 m baseline, is negligible.
+    The photon moves as z_photon + s c t (s = 1 for "up", s = -1 for "down"). The atom moves as in light_travel_step over the whole light travel time,
+    z + v t - a_eff t^2 / 2 with the effective acceleration a_eff = (a + 2 a_mid) / 3 of the accelerations at its height now and in the middle of the step.
+    numerical_phases places the atom with light_travel_step over the same time and with the same accelerations (also test masses),
+    so the photon meets the atom exactly there. For a given a_eff, both meet at the positive root of s a_eff t^2 / 2 + (c - s v) t - d = 0, with the distance d = s (z - z_photon) >= 0.
+    We take the root as t = 2 d / (b + sqrt(b^2 + 2 s a_eff d)) with b = c - s v, which avoids the cancellation of the textbook form and also holds for a_eff = 0.
+    a_mid depends on t, so we solve twice: first with a_eff = a, then with a_eff for this time. The second time changes a_eff only by about Gamma v / 3 times the change of the time,
+    e.g. 10 ** -38 m/s^2 for 200 m of light path, which leaves the photon about 10 ** -50 m from the atom.
+    In a homogeneous field without test masses, a_mid = a and both solutions are the same.
+    In a gravity gradient Gamma, the time deviates from the exact meeting time by order Gamma^2 v t^5 / c (see test_photon_atom_interaction_time_in_a_gravity_gradient).
+
+    Note (previous version): The photon and the atom moved in steps dt, as long as the photon had not reached the atom (moving linearly, z + v dt) after the next step.
+    dt started at 10 ** -9 s and was refined by factors of 100 down to 10 ** -37 s (dt_list), and the atom moved with one atom_step per step, without test masses.
+    The result was accurate to 10 ** -37 s on this trajectory, but numerical_phases placed the atom with a single atom_step (velocity Verlet) over the light travel time.
+    In a gravity gradient Gamma, this step misses Gamma v t^3 / 6 of the height, so the photon missed the placed atom by up to 5 * 10 ** -27 m for 30 m of light path
+    and 1.5 * 10 ** -24 m for 200 m (for the default gravity_gradient and v = 10 m/s). A test mass changed the placed atom, but not the search:
+    With the simplified Stanford mass (StanfordMassSimplified) at 4 m, the photon missed the placed atom by up to 1.6 * 10 ** -24 m for 30 m of light path.
+    Each search took about 700 steps, most of the run time of LMT sequences with two-photon pulses and the finite speed of light
+    (e.g. a Bragg MZI with n = 20 and T = 1 s in the gravity gradient took 0.28 s, now 0.05 s).
 
     Args:
         photon_start_height (Decimal): Height of the laser (or mirror) the photon starts from, in m.
@@ -259,6 +410,8 @@ def photon_atom_interaction_time(
         add_acceleration (Decimal): Additional homogeneous acceleration in m/s^2.
         g (Decimal): Gravitational acceleration in m/s^2, see model_g.
         gravity_gradient (Decimal): Vertical gravity gradient in 1/s^2, see model_g.
+        test_mass (TestMass | None): Test mass configuration (e.g. tungsten), or None.
+        tungsten_positions (list | float | None): Heights of the test masses in m, or None.
 
     Returns:
         Decimal: Light travel time in s.
@@ -268,9 +421,6 @@ def photon_atom_interaction_time(
         ValueError: If light_direction is neither "up" nor "down".
     """
 
-    abs_time = absolute_time
-    rel_time = Decimal(0)
-
     if light_direction == "up":
         """ Sanity check for boundary conditions."""
         if photon_start_height > target_height:
@@ -279,31 +429,7 @@ def photon_atom_interaction_time(
                 "The atom has left the baseline. Change the launch, the pulse separations or the lasers (lower_laser_height, baseline)."
             )
 
-        for index in range(len(dt_list)):
-            dt = Decimal(10 ** dt_list[index])
-
-            while (
-                photon_trajectory(start_height = photon_start_height, direction = light_direction, time_step = rel_time + dt)
-                < target_height + dt * target_velocity
-            ):
-                abs_time += dt
-                rel_time += dt
-
-                height_and_velocity = atom_step(
-                    start_height = target_height,
-                    start_velocity = target_velocity,
-                    model = trajectory_gravity_model,
-                    time_step = dt,
-                    absolute_time = abs_time,
-                    additional_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
-                new_height = height_and_velocity[0]
-                new_vel = height_and_velocity[1]
-
-                target_height = new_height
-                target_velocity = new_vel
+        direction_value = 1
 
     elif light_direction == "down":
         """ Sanity check of boundary conditions."""
@@ -313,64 +439,72 @@ def photon_atom_interaction_time(
                 "The atom has left the baseline. Change the launch, the pulse separations or the lasers (lower_laser_height, baseline)."
             )
 
-        for index in range(len(dt_list)):
-            dt = Decimal(10 ** dt_list[index])
-
-            while (
-                photon_trajectory(start_height = photon_start_height, direction = light_direction, time_step = rel_time + dt)
-                > target_height + dt * target_velocity
-            ):
-                abs_time += dt
-                rel_time += dt
-
-                height_and_velocity = atom_step(
-                    start_height = target_height,
-                    start_velocity = target_velocity,
-                    model = trajectory_gravity_model,
-                    time_step = dt,
-                    absolute_time = abs_time,
-                    additional_acceleration = add_acceleration,
-                    g = g,
-                    gravity_gradient = gravity_gradient,
-                )
-                new_height = height_and_velocity[0]
-                new_vel = height_and_velocity[1]
-
-                target_height = new_height
-                target_velocity = new_vel
+        direction_value = -1
 
     else:
         raise ValueError("Typo in photon_atom_interaction_time function.")
 
-    return rel_time
+    """ Acceleration of the atom now, as at the start of light_travel_step. """
+    start_acceleration = model_g(
+        h = target_height,
+        model = trajectory_gravity_model,
+        absolute_time = absolute_time,
+        additional_global_acceleration = add_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass
+    )
+
+    """ Distance d = s (z - z_photon) between photon and atom and the coefficient b = c - s v of the linear term. """
+    distance = Decimal(direction_value) * (target_height - photon_start_height)
+    linear_coefficient = c - Decimal(direction_value) * target_velocity
+
+    """ First solution: positive root of s a t^2 / 2 + b t - d = 0 with the acceleration at the start. """
+    discriminant = linear_coefficient ** 2 + 2 * Decimal(direction_value) * start_acceleration * distance
+    travel_time = 2 * distance / (linear_coefficient + discriminant.sqrt())
+
+    """ Second solution: with the effective acceleration a_eff = a + 2 (a_mid - a) / 3 of light_travel_step for this time. """
+    mid_acceleration = light_travel_mid_acceleration(
+        start_height = target_height,
+        start_velocity = target_velocity,
+        start_acceleration = start_acceleration,
+        model = trajectory_gravity_model,
+        time_step = travel_time,
+        absolute_time = absolute_time,
+        additional_acceleration = add_acceleration,
+        g = g,
+        gravity_gradient = gravity_gradient,
+        tungsten_positions = tungsten_positions,
+        test_mass = test_mass,
+    )
+    effective_acceleration = start_acceleration + 2 * (mid_acceleration - start_acceleration) / 3
+    discriminant = linear_coefficient ** 2 + 2 * Decimal(direction_value) * effective_acceleration * distance
+
+    return 2 * distance / (linear_coefficient + discriminant.sqrt())
 
 
 @_with_phase_precision
 def propagation_time_photon_full_baseline(
     height_upper: Decimal,
     height_lower: Decimal,
-    time_counter: Decimal
 ) -> Decimal:
 
-    """Flight time of a photon from height_upper down to height_lower (e.g. from the upper laser to the retro-reflection mirror), accurate to 10 ** -37 s.
+    """Flight time (height_upper - height_lower) / c of a photon from height_upper down to height_lower (e.g. from the upper laser to the retro-reflection mirror).
     With a gravitational wave, numerical_phases passes the stretched laser heights.
+
+    Note (previous version): The time was searched in steps of 10 ** -9 s, refined by factors of 100 down to 10 ** -37 s, i.e. it was accurate to 10 ** -37 s.
+    The search started at the argument time_counter, which numerical_phases always set to 0.
 
     Args:
         height_upper (Decimal): Start height of the photon in m.
         height_lower (Decimal): End height of the photon in m.
-        time_counter (Decimal): Start value of the search in s. It has to be below the flight time; numerical_phases always passes 0.
 
     Returns:
-        Decimal: Flight time in s, counted from the emission at height_upper (not added to time_counter).
+        Decimal: Flight time in s, counted from the emission at height_upper.
     """
 
-    for index in range(len(dt_list)):
-        dt = Decimal(10 ** dt_list[index])
-
-        while photon_trajectory(start_height = height_upper, direction = "down", time_step = time_counter + dt) > height_lower:
-            time_counter += dt
-
-    return time_counter
+    return (height_upper - height_lower) / c
 
 
 def validate_single_photon_pulses_with_fsl(
@@ -1484,19 +1618,19 @@ def numerical_phases(
             delta_time = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
-                time_counter = relative_time_counter,
             )
             relative_time_counter += delta_time
             abs_time_upper += delta_time
             abs_time_lower += delta_time
 
-            """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step of the flight time, no time discretization). """
-            height_and_velocity = atom_step(
+            """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one light_travel_step over the flight time from the emission,
+            no time discretization). """
+            height_and_velocity = light_travel_step(
                 start_height = virtual_atomic_height,
                 start_velocity = initial_velocity,
                 model = trajectory_gravity_model,
                 time_step = relative_time_counter,
-                absolute_time = abs_time_upper,
+                absolute_time = abs_time_upper - relative_time_counter,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -1521,6 +1655,8 @@ def numerical_phases(
                 add_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
+                tungsten_positions = tungsten_positions,
+                test_mass = test_mass,
             )
 
             relative_time_counter += delta_time
@@ -1547,6 +1683,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter += delta_time
@@ -1565,6 +1703,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter += delta_time
@@ -1579,14 +1719,15 @@ def numerical_phases(
             raise ValueError("No interaction process defined for first pulse.")
 
         """ Now we know that the travel time of the photon(s) in the first beam splitter took relative_time_counter seconds.
-        From this we can calculate the atom's position and velocity at the time of the first interaction: """
+        From this we can calculate the atom's position and velocity at the time of the first interaction: one light_travel_step from the emission, where the photon meets the atom
+        (see photon_atom_interaction_time). The step starts at the emission, abs_time_upper - relative_time_counter. """
 
-        height_and_velocity = atom_step(
+        height_and_velocity = light_travel_step(
             start_height = initial_height,
             start_velocity = initial_velocity,
             model = trajectory_gravity_model,
             time_step = relative_time_counter,
-            absolute_time = abs_time_upper,
+            absolute_time = abs_time_upper - relative_time_counter,
             additional_acceleration = add_acceleration,
             g = g,
             gravity_gradient = gravity_gradient,
@@ -2040,7 +2181,6 @@ def numerical_phases(
             time_duration_photon_baseline = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
-                time_counter = relative_time_counter_upper_path,
             )
 
             if interaction_type[index + 1] == "Two_Photon":
@@ -2050,16 +2190,16 @@ def numerical_phases(
                 relative_time_counter_upper_path += time_duration_photon_baseline
                 abs_time_upper += time_duration_photon_baseline
 
-                """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step of the flight time from the stretched height,
-                no time discretization). As in the free propagation, the velocity takes the mean of the accelerations at both ends of the step (velocity Verlet, see atom_step).
+                """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one light_travel_step over the flight time from the stretched height
+                and the emission, no time discretization).
                 Note (previous version): The velocity used the acceleration at the unstretched height before the step; for the search of the light travel time, this difference
                 was negligible. """
-                height_and_velocity = atom_step(
+                height_and_velocity = light_travel_step(
                     start_height = virtual_upper_atomic_height,
                     start_velocity = atom_vel_upper_path_before,
                     model = trajectory_gravity_model,
                     time_step = relative_time_counter_upper_path,
-                    absolute_time = abs_time_upper,
+                    absolute_time = abs_time_upper - relative_time_counter_upper_path,
                     additional_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
@@ -2077,7 +2217,7 @@ def numerical_phases(
                 """ Now the photon travels from the lower mirror up to the atom, which takes some additional time depending on the atom's position and velocity at this time.
                 We add it to both time counters of the upper arm.
                 Note (previous version): photon_atom_interaction_time was called twice with the same arguments, once for each counter. Both calls gave the same time,
-                the second one only cost run time: almost half of it for LMT sequences with the finite speed of light, where the photon search dominates. """
+                the second one only cost run time: almost half of it for LMT sequences with the finite speed of light, where the photon search dominated before it was solved directly. """
                 time_delta = photon_atom_interaction_time(
                     photon_start_height = current_lower_laser_height,
                     light_direction = "up",
@@ -2088,6 +2228,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_upper_path += time_delta
@@ -2113,6 +2255,8 @@ def numerical_phases(
                         add_acceleration = add_acceleration,
                         g = g,
                         gravity_gradient = gravity_gradient,
+                        tungsten_positions = tungsten_positions,
+                        test_mass = test_mass,
                     )
 
 
@@ -2131,6 +2275,8 @@ def numerical_phases(
                         add_acceleration = add_acceleration,
                         g = g,
                         gravity_gradient = gravity_gradient,
+                        tungsten_positions = tungsten_positions,
+                        test_mass = test_mass,
                     )
 
 
@@ -2141,19 +2287,18 @@ def numerical_phases(
                     raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
             """ Now we know that the travel time of the photon(s) of this pulse to the upper arm took relative_time_counter_upper_path seconds.
-            From this we can calculate the atom's position and velocity at the time of the interaction with this pulse (one step from the unstretched height at the emission).
-            As in the free propagation, the velocity takes the mean of the accelerations at both ends of the step (velocity Verlet, see atom_step).
-            NOTE: absolute_time is already the interaction time, i.e. the end of the step (atom_step expects its start). The accelerations of model_g do not depend on the time,
-            so this has no effect. A time-dependent acceleration would change the velocity by about its change within dt times dt, with the light travel time dt
-            (about 3 * 10 ** -7 s per 100 m). The first beam splitter does the same.
+            From this we can calculate the atom's position and velocity at the time of the interaction with this pulse: one light_travel_step from the unstretched height at the emission,
+            where the photon meets the atom (see photon_atom_interaction_time). The step starts at the emission, abs_time_upper - relative_time_counter_upper_path.
+            Note (previous version): The step was one atom_step (velocity Verlet), and absolute_time was the interaction time, i.e. the end of the step (atom_step expects its start).
+            This had no effect, since the accelerations of model_g do not depend on the time. The first beam splitter did the same.
             Note (previous version): The velocity used only the acceleration at the height before the step (g(z_n), while the free propagation used g(z_n+1)). """
 
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = atom_height_upper_path_before,
                 start_velocity = atom_vel_upper_path_before,
                 model = trajectory_gravity_model,
                 time_step = relative_time_counter_upper_path,
-                absolute_time = abs_time_upper,
+                absolute_time = abs_time_upper - relative_time_counter_upper_path,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -2238,7 +2383,6 @@ def numerical_phases(
             time_duration_photon_baseline = propagation_time_photon_full_baseline(
                 height_upper = current_upper_laser_height,
                 height_lower = current_lower_laser_height,
-                time_counter = relative_time_counter_lower_path,
             )
 
             if interaction_type[index + 1] == "Two_Photon":
@@ -2248,12 +2392,12 @@ def numerical_phases(
                 abs_time_lower += time_duration_photon_baseline
 
                 """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step from the stretched height, as for the upper path). """
-                height_and_velocity = atom_step(
+                height_and_velocity = light_travel_step(
                     start_height = virtual_lower_atomic_height,
                     start_velocity = atom_vel_lower_path_before,
                     model = trajectory_gravity_model,
                     time_step = relative_time_counter_lower_path,
-                    absolute_time = abs_time_lower,
+                    absolute_time = abs_time_lower - relative_time_counter_lower_path,
                     additional_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
@@ -2277,6 +2421,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_lower_path += time_delta
@@ -2301,6 +2447,8 @@ def numerical_phases(
                         add_acceleration = add_acceleration,
                         g = g,
                         gravity_gradient = gravity_gradient,
+                        tungsten_positions = tungsten_positions,
+                        test_mass = test_mass,
                     )
 
 
@@ -2319,6 +2467,8 @@ def numerical_phases(
                         add_acceleration = add_acceleration,
                         g = g,
                         gravity_gradient = gravity_gradient,
+                        tungsten_positions = tungsten_positions,
+                        test_mass = test_mass,
                     )
 
 
@@ -2331,12 +2481,12 @@ def numerical_phases(
             """ Now we know that the travel time of the photon(s) of this pulse to the lower arm took relative_time_counter_lower_path seconds.
             From this we can calculate the atom's position and velocity at the time of the interaction with this pulse (see the NOTE for the upper path). """
 
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = atom_height_lower_path_before,
                 start_velocity = atom_vel_lower_path_before,
                 model = trajectory_gravity_model,
                 time_step = relative_time_counter_lower_path,
-                absolute_time = abs_time_lower,
+                absolute_time = abs_time_lower - relative_time_counter_lower_path,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -2556,17 +2706,17 @@ def numerical_phases(
 
             """ Light travel step: Each arm moves freely from the emission of the pulse to its interaction (time step travel_time_laser_1 of the arm),
             still in the internal state before the pulse (internal_state_upper_path[index + 1]). The propagation phase integrates the Lagrangian along this step as well.
-            The new height and velocity are next_interaction_height_upper / lower and next_interaction_velocity_upper / lower (atom_step with the same start, velocity,
+            The new height and velocity are next_interaction_height_upper / lower and next_interaction_velocity_upper / lower (light_travel_step with the same start, velocity,
             step and time). The stored velocity is not used further: The propagation after the pulse starts from next_interaction_velocity_upper / lower plus the kick.
             Note (previous version): The stored velocity used the acceleration at the height after the step (semi-implicit Euler) and differed slightly from
             next_interaction_velocity_upper / lower, which used the acceleration at the height before the step. """
 
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = upper_heights_numerics[-1][0],
                 start_velocity = upper_velocities_numerics[-1],
                 model = trajectory_gravity_model,
                 time_step = travel_time_laser_1_upper,
-                absolute_time = abs_time_upper,
+                absolute_time = abs_time_upper - travel_time_laser_1_upper,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -2576,12 +2726,12 @@ def numerical_phases(
             upper_heights_numerics.append([height_and_velocity[0], travel_time_laser_1_upper, internal_state_upper_path[index + 1]])
             upper_velocities_numerics.append(height_and_velocity[1])
 
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = lower_heights_numerics[-1][0],
                 start_velocity = lower_velocities_numerics[-1],
                 model = trajectory_gravity_model,
                 time_step = travel_time_laser_1_lower,
-                absolute_time = abs_time_lower,
+                absolute_time = abs_time_lower - travel_time_laser_1_lower,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -2824,7 +2974,6 @@ def numerical_phases(
         time_duration_photon_baseline = propagation_time_photon_full_baseline(
             height_upper = current_upper_laser_height,
             height_lower = current_lower_laser_height,
-            time_counter = relative_time_counter_upper_path,
         )
 
         if interaction_type[-1] == "Two_Photon":
@@ -2835,12 +2984,12 @@ def numerical_phases(
             abs_time_upper += time_duration_photon_baseline
 
             """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step from the stretched height, as for the middle pulses). """
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = virtual_upper_atomic_height,
                 start_velocity = atom_vel_upper_path_before,
                 model = trajectory_gravity_model,
                 time_step = relative_time_counter_upper_path,
-                absolute_time = abs_time_upper,
+                absolute_time = abs_time_upper - relative_time_counter_upper_path,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -2865,6 +3014,8 @@ def numerical_phases(
                 add_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
+                tungsten_positions = tungsten_positions,
+                test_mass = test_mass,
             )
 
 
@@ -2890,6 +3041,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_upper_path += time_delta
@@ -2909,6 +3062,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_upper_path += time_delta
@@ -2920,16 +3075,15 @@ def numerical_phases(
                 raise ValueError("Single photon pulse without light direction. Set the direction of its LightPulse.")
 
         """ Now we know that the travel time of the photon(s) of the last pulse to the upper arm took relative_time_counter_upper_path seconds.
-        From this we can calculate the atom's position and velocity at the time of the last interaction (one step from the unstretched height at the emission).
-        As for the middle pulses, the velocity takes the mean of the accelerations at both ends of the step (velocity Verlet) and absolute_time is the end of the step
-        (see the NOTE there). """
+        From this we can calculate the atom's position and velocity at the time of the last interaction: one light_travel_step from the unstretched height at the emission,
+        starting at the emission time, as for the middle pulses (see there). """
 
-        height_and_velocity = atom_step(
+        height_and_velocity = light_travel_step(
             start_height = atom_height_upper_path_before,
             start_velocity = atom_vel_upper_path_before,
             model = trajectory_gravity_model,
             time_step = relative_time_counter_upper_path,
-            absolute_time = abs_time_upper,
+            absolute_time = abs_time_upper - relative_time_counter_upper_path,
             additional_acceleration = add_acceleration,
             g = g,
             gravity_gradient = gravity_gradient,
@@ -3013,7 +3167,6 @@ def numerical_phases(
         time_duration_photon_baseline = propagation_time_photon_full_baseline(
             height_upper = current_upper_laser_height,
             height_lower = current_lower_laser_height,
-            time_counter = relative_time_counter_lower_path,
         )
 
         if interaction_type[-1] == "Two_Photon":
@@ -3023,12 +3176,12 @@ def numerical_phases(
             abs_time_lower += time_duration_photon_baseline
 
             """ Then we can calculate the atom's position and velocity at the time when the photon reaches the lower mirror (one step from the stretched height, as for the upper path). """
-            height_and_velocity = atom_step(
+            height_and_velocity = light_travel_step(
                 start_height = virtual_lower_atomic_height,
                 start_velocity = atom_vel_lower_path_before,
                 model = trajectory_gravity_model,
                 time_step = relative_time_counter_lower_path,
-                absolute_time = abs_time_lower,
+                absolute_time = abs_time_lower - relative_time_counter_lower_path,
                 additional_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
@@ -3052,6 +3205,8 @@ def numerical_phases(
                 add_acceleration = add_acceleration,
                 g = g,
                 gravity_gradient = gravity_gradient,
+                tungsten_positions = tungsten_positions,
+                test_mass = test_mass,
             )
 
             relative_time_counter_lower_path += time_delta
@@ -3077,6 +3232,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_lower_path += time_delta
@@ -3094,6 +3251,8 @@ def numerical_phases(
                     add_acceleration = add_acceleration,
                     g = g,
                     gravity_gradient = gravity_gradient,
+                    tungsten_positions = tungsten_positions,
+                    test_mass = test_mass,
                 )
 
                 relative_time_counter_lower_path += time_delta
@@ -3106,12 +3265,12 @@ def numerical_phases(
         """ Now we know that the travel time of the photon(s) of the last pulse to the lower arm took relative_time_counter_lower_path seconds.
         From this we can calculate the atom's position and velocity at the time of the last interaction (see the NOTE for the middle pulses). """
 
-        height_and_velocity = atom_step(
+        height_and_velocity = light_travel_step(
             start_height = atom_height_lower_path_before,
             start_velocity = atom_vel_lower_path_before,
             model = trajectory_gravity_model,
             time_step = relative_time_counter_lower_path,
-            absolute_time = abs_time_lower,
+            absolute_time = abs_time_lower - relative_time_counter_lower_path,
             additional_acceleration = add_acceleration,
             g = g,
             gravity_gradient = gravity_gradient,
@@ -3325,7 +3484,7 @@ def numerical_phases(
         """ Light travel step of the last pulse: Each arm moves freely from the emission of the pulse to its interaction (time step travel_time_laser_1 of the arm),
         still in the internal state before the last pulse, internal_state_upper_path[-2] / internal_state_lower_path[-2].
         The propagation phase integrates the Lagrangian along this step as well (as for the middle pulses). The new height and velocity are last_interaction_height_upper / lower
-        and the velocity at the interaction (atom_step with the same start, velocity, step and time). The stored velocity is not used further: The propagation until the detection
+        and the velocity at the interaction (light_travel_step with the same start, velocity, step and time). The stored velocity is not used further: The propagation until the detection
         starts from the velocity at the interaction plus the kick (see "Last atom propagation" below).
         Note (previous version): The stored velocity used the acceleration at the height after the step (semi-implicit Euler).
 
@@ -3333,12 +3492,12 @@ def numerical_phases(
         of the middle pulses. With middle pulses, index + 2 = len(internal_state_upper_path) - 2, i.e. the same state [-2]. Without middle pulses (two pulses only),
         the loop does not run and index was left over from an earlier loop over the pulses, s.t. index + 2 was out of range: With the finite speed of light,
         two-pulse interferometers raised an IndexError. """
-        height_and_velocity = atom_step(
+        height_and_velocity = light_travel_step(
             start_height = upper_heights_numerics[-1][0],
             start_velocity = upper_velocities_numerics[-1],
             model = trajectory_gravity_model,
             time_step = travel_time_laser_1_upper,
-            absolute_time = abs_time_upper,
+            absolute_time = abs_time_upper - travel_time_laser_1_upper,
             additional_acceleration = add_acceleration,
             g = g,
             gravity_gradient = gravity_gradient,
@@ -3347,12 +3506,12 @@ def numerical_phases(
         )
         upper_heights_numerics.append([height_and_velocity[0], travel_time_laser_1_upper, internal_state_upper_path[-2]])
         upper_velocities_numerics.append(height_and_velocity[1])
-        height_and_velocity = atom_step(
+        height_and_velocity = light_travel_step(
             start_height = lower_heights_numerics[-1][0],
             start_velocity = lower_velocities_numerics[-1],
             model = trajectory_gravity_model,
             time_step = travel_time_laser_1_lower,
-            absolute_time = abs_time_lower,
+            absolute_time = abs_time_lower - travel_time_laser_1_lower,
             additional_acceleration = add_acceleration,
             g = g,
             gravity_gradient = gravity_gradient,
@@ -3586,6 +3745,9 @@ def numerical_phases(
         Each entry of the height list holds the state at the end of a time step, the arm starts at initial_height. Within a step, atom_step moves the atom on the parabola
         z(t) = z_s + v_s t - a t^2 / 2 with the acceleration a = model_g(z_s), so the start velocity v_s follows from the heights at both ends of the step, also directly after a pulse.
         Simpson's rule on this parabola is exact for the quadratic Lagrangian of the homogeneous field and fourth order in the time step otherwise.
+        The light travel steps at the pulses (light_travel_step) also follow the change of the acceleration along the step, so their end height lies up to Gamma v t^3 / 6 off this
+        parabola (1.5e-24 m for 200 m of light path). We keep the parabola through both ends: It deviates from the path of the atom within the step by about this much,
+        which changes the action only in second order, since the action is stationary for fixed end points.
         The phase still inherits the second order error of the trajectories themselves (velocity Verlet, see atom_step and time_discretization).
         A sum of the Lagrangian at the end points of the steps would be first order: Its error is large for each arm and only cancels between the arms in symmetric geometries such as the
         Mach-Zehnder interferometer (e.g. 2 k g T^2 / time_discretization for a butterfly with the pulse separations T, 2T, T). """
