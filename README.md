@@ -94,8 +94,8 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Accuracy:** PHASE evaluates the phases with 45 significant digits, also in worker threads, and leaves your `Decimal` context unchanged.
   Your own arithmetic on the results runs at your precision (28 digits by default), and its rounding error is far below the discretization error.
   The default is `time_discretization = 1000` steps per pulse separation. The trajectories are exact in a homogeneous field and
-  first order in the time step otherwise. The propagation phase integrates the Lagrangian along each step (Simpson's rule), but along these trajectories, so it inherits their first order error:
-  1000 steps resolve the gravity gradient term, the finite speed of light and test mass signals to a few 1e-9 (relative) or better, also for unequal pulse separations.
+  second order in the time step otherwise (velocity Verlet). The propagation phase integrates the Lagrangian along each step (Simpson's rule), but along these trajectories, so it inherits their second order error:
+  1000 steps resolve the gravity gradient term to ~2e-12 and the finite speed of light and test mass signals to ~1e-9 (relative) or better, also for unequal pulse separations.
 
 ## Known limitations
 

@@ -224,13 +224,62 @@ def test_photon_trajectory_rejects_unknown_direction():
         ni.photon_trajectory(start_height = Decimal(1), direction = "sideways", time_step = Decimal(2))
 
 
+''' In a homogeneous field, one step of atom_step is the exact free fall z + v dt - g dt^2 / 2, v - g dt, for any step length.
+Note (previous version): The test called atom_trajectory and atom_velocity, which atom_step replaces. '''
 @pytest.mark.parametrize("time_step", [Decimal("1e-3"), Decimal("0.5"), Decimal(2)])
-def test_atom_trajectory_is_free_fall(time_step: Decimal) -> None:
-    z0, v0 = Decimal("1.5"), Decimal(7)
-    kwargs: dict[str, Any] = dict(start_height = z0, start_velocity = v0, model = "homogeneous", time_step = time_step, absolute_time = Decimal(0), additional_acceleration = Decimal(0))
+def test_atom_step_is_free_fall(time_step):
+    start_height = Decimal("1.5")
+    start_velocity = Decimal(7)
 
-    assert ni.atom_trajectory(**kwargs) == z0 + v0 * time_step - DEFAULT_G * time_step ** 2 / 2
-    assert ni.atom_velocity(**kwargs) == v0 - DEFAULT_G * time_step
+    height_and_velocity = ni.atom_step(
+        start_height = start_height,
+        start_velocity = start_velocity,
+        model = "homogeneous",
+        time_step = time_step,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0)
+    )
+
+    assert height_and_velocity[0] == start_height + start_velocity * time_step - DEFAULT_G * time_step ** 2 / 2
+    assert height_and_velocity[1] == start_velocity - DEFAULT_G * time_step
+
+
+''' One step of atom_step is a step of the velocity Verlet method. In the constant gradient g(z) = g0 - Gamma z (DEFAULT_G, DEFAULT_GRAVITY_GRADIENT), the exact motion is
+z(t) = g0 / Gamma + (z0 - g0 / Gamma) cosh(w t) + v0 / w sinh(w t) and v(t) = (z0 - g0 / Gamma) w sinh(w t) + v0 cosh(w t), with w = sqrt(Gamma).
+The error of one step dt is of third order: Gamma v0 dt^3 / 6 for the height (atom_step holds the acceleration at its start value) and Gamma g(z0) dt^3 / 12 for the velocity
+(atom_step takes the mean of the accelerations at both ends, the trapezoidal rule), i.e. 3.6e-15 m and 2.5e-15 m/s for dt = 1 ms.
+The numerical errors agree with them to 3.5e-4 (height, the next order is - g dt / (4 v0) relative) and 1e-9 (velocity).
+Note (previous version): In the free propagation, the velocity used the acceleration at the height after the step. Its error was - Gamma v0 dt^2 / 2 per step,
+i.e. of second order (- 1.1e-11 m/s for dt = 1 ms), and the trajectories after a fixed time were first order in dt. '''
+@pytest.mark.parametrize("time_step", [Decimal(10) ** -3, Decimal(5) * Decimal(10) ** -4, Decimal(25) * Decimal(10) ** -5])
+def test_atom_step_is_velocity_verlet_in_a_gravity_gradient(time_step):
+    start_height = Decimal("1.5")
+    start_velocity = Decimal(7)
+
+    """ Exact motion in the constant gradient. """
+    w = DEFAULT_GRAVITY_GRADIENT.sqrt()
+    cosh = ((w * time_step).exp() + (- w * time_step).exp()) / 2
+    sinh = ((w * time_step).exp() - (- w * time_step).exp()) / 2
+    exact_height = DEFAULT_G / DEFAULT_GRAVITY_GRADIENT + (start_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * cosh + start_velocity / w * sinh
+    exact_velocity = (start_height - DEFAULT_G / DEFAULT_GRAVITY_GRADIENT) * w * sinh + start_velocity * cosh
+
+    """ One step of the code. """
+    height_and_velocity = ni.atom_step(
+        start_height = start_height,
+        start_velocity = start_velocity,
+        model = "constant gradient",
+        time_step = time_step,
+        absolute_time = Decimal(0),
+        additional_acceleration = Decimal(0)
+    )
+    end_height = height_and_velocity[0]
+    end_velocity = height_and_velocity[1]
+
+    height_error = DEFAULT_GRAVITY_GRADIENT * start_velocity * time_step ** 3 / 6
+    velocity_error = DEFAULT_GRAVITY_GRADIENT * (DEFAULT_G - DEFAULT_GRAVITY_GRADIENT * start_height) * time_step ** 3 / 12
+
+    assert relative_deviation(value = exact_height - end_height, reference = height_error) < 10 ** -3
+    assert relative_deviation(value = exact_velocity - end_velocity, reference = velocity_error) < 10 ** -6
 
 
 def test_photon_travel_time_through_full_baseline():
@@ -1135,7 +1184,8 @@ def test_test_mass_acts_on_both_arms(detection_time: Decimal, include_FSL: bool)
 
 
 ''' The propagation phase integrates the Lagrangian along each time step (Simpson's rule on the parabola of the step), so the localized signal of a test mass hardly depends on
-time_discretization: 1000 and 2000 steps agree to 5e-10. A sum of the Lagrangian at the end points of the steps differed by 0.5 % and needed the extrapolation 2 signal(2 n) - signal(n). '''
+time_discretization: 1000 and 2000 steps agree to 8e-10 (5e-10 with the first order trajectories before velocity Verlet; the difference does not decrease regularly with the step).
+A sum of the Lagrangian at the end points of the steps differed by 0.5 % and needed the extrapolation 2 signal(2 n) - signal(n). '''
 def test_test_mass_signal_does_not_depend_on_the_time_step() -> None:
     test_mass: dict[str, Any] = dict(test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0), tungsten_positions = [4.0])
 
@@ -1145,6 +1195,40 @@ def test_test_mass_signal_does_not_depend_on_the_time_step() -> None:
     assert relative_deviation(value = signal(time_discretization = 1000), reference = signal(time_discretization = 2000)) < 1e-8
     # The default is 1000 time steps.
     assert total_phase(interferometer = mzi(), **test_mass) == total_phase(interferometer = mzi(), time_discretization = 1000, **test_mass)
+
+
+''' The phase is second order in the time step (velocity Verlet, see atom_step): In the constant gradient, each part (propagation, separation and kick phase)
+of a Bragg MZI (k_raman, T = 1 s) changes 4 times as much from 250 to 500 steps as from 500 to 1000 steps (measured 4.000000 for each part, 3.9997 for the total).
+With 1000 steps, the kick and the propagation phase are each still off by about 4e-5 rad, with opposite signs, s.t. they cancel in the total.
+Note (previous version): With the semi-implicit Euler steps (velocity from the acceleration at the height after the step), the ratios were about 2 (first order),
+and the propagation and the separation phase each differed by about 0.12 rad between 1000 and 2000 steps (with opposite signs). '''
+def test_phase_is_second_order_in_the_time_step():
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+
+    phases = list()
+    for time_discretization in [250, 500, 1000]:
+        phases.append(
+            numerical_phases(
+                interferometer = interferometer,
+                initial_height = 0,
+                initial_velocity = 10,
+                gravity_model = "constant gradient",
+                include_FSL_contribution = False,
+                include_Doppler_effect = False,
+                time_discretization = time_discretization
+            )
+        )
+
+    """ Ratio of the changes for each part (index 0 to 2) and for the total. """
+    for part in range(3):
+        ratio = (phases[0][part] - phases[1][part]) / (phases[1][part] - phases[2][part])
+        assert abs(ratio - 4) < 10 ** -3
+
+    totals = list()
+    for index in range(len(phases)):
+        totals.append(phases[index][0] + phases[index][1] + phases[index][2])
+
+    assert abs((totals[0] - totals[1]) / (totals[1] - totals[2]) - 4) < 10 ** -2
 
 
 def test_swapping_the_arms_flips_the_sign():
