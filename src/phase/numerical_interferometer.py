@@ -945,6 +945,7 @@ def numerical_phases(
     gravity_gradient: Decimal | float | int = DEFAULT_GRAVITY_GRADIENT,
     # Finite speed of light (light travel times from the lasers to the atoms, LMT as one pulse per photon momentum) and Doppler tuning of the laser frequency of each pulse
     # (see doppler_shift_pulse), which also enters the kicks. Switching them off is mostly used for debugging and analytical comparisons.
+    # The Doppler tuning only acts on single photon pulses: The laser phase of two-photon pulses is the one of the untuned lasers (see "One laser frequency per pulse").
     include_FSL_contribution: bool = True,
     include_Doppler_effect: bool = True,
     # Internal states (clock interferometry): the extra rest energy hbar clock_frequency of the excited state in the propagation phase and the carrier phase of the lasers
@@ -1125,7 +1126,6 @@ def numerical_phases(
 
     hbar = spc.hbar  # Planck's constant over 2 pi in SI units.
     hbar_over_m = Decimal(hbar / (nucleon_number * spc.proton_mass))  # hbar/m in SI units. The atomic mass is approximated by nucleon_number proton masses.
-    recoil_frequency = Decimal(hbar_over_m * k_effective ** 2 / 2)  # Recoil frequency hbar k_eff^2 / (2 m) in rad/s, enters the Doppler correction of the kicks of two-photon pulses.
 
     """ Including noise sources:
     Noise list convention includes "Mirror Jitter" and "Laser Phase"; fluctuations of the gravitational field are included via GGN_noise.
@@ -1232,7 +1232,17 @@ def numerical_phases(
     reference velocity v_i = v_0 - g t_i of the launched atoms at the nominal pulse time t_i (time_intervals from the start of the sequence), in the homogeneous field g (plus add_gravity),
     without the recoils and plus the relaunches of the earlier pulses (mean of both arms). Between consecutive pulses, v_i changes by g T, i.e. the frequency by k g T (chirp).
     v_i only depends on the launch velocity and the pulse times, not on the launch height, s.t. both ensembles of a gradiometer get the same frequency. The Doppler parameter of pulse i is v_i / c,
-    see doppler_and_mass_corrected_kick_velocity, single_photon_temporal_kick_phase and the temporal kick phase of two-photon pulses. Without the Doppler effect, v_i = 0.
+    see photon_wave_number and single_photon_temporal_kick_phase. Without the Doppler effect, v_i = 0.
+    Only single photon pulses use it. Two-photon pulses: Each laser runs on its untuned frequency w_j = k_j c and is only tuned right at its own emission. The imprinted phase is the phase
+    of each untuned laser at its own emission, p (phi_1(t_1) - phi_2(t_2)) with phi_j(t) = - w_j t (see two_photon_height_above_mirror and the temporal kick phase of two-photon pulses),
+    i.e. the laser phase does not see the Doppler tuning. These are the fixed laser frequencies of Dimopoulos et al., Phys. Rev. D 78, 042003 (2008), doi:10.1103/PhysRevD.78.042003.
+    The tuning only changes the photon momentum, by hbar (k_1 - k_2) v_i / c (zero for Bragg pulses), which the two-photon kicks do not include.
+    A phase continuous chirp as in a gravimeter is not modelled, see Tan et al., Phys. Rev. A 94, 013612 (2016), doi:10.1103/PhysRevA.94.013612, for its terms of the order v / c.
+    Note (previous version): The laser phase of two-photon pulses was the one of tuned lasers (Werner et al., Phys. Rev. D 109, 022008 (2024), doi:10.1103/PhysRevD.109.022008, Eqs. (34) and (D10)):
+    The spatial kick phase used the wave number k_eff (1 - v_i^2 / (2 c^2)) + hbar k_eff^2 v_i / (2 m c^2), divided by (1 + clock_mass_gain) in the excited state
+    (doppler_and_mass_corrected_kick_velocity), and the temporal kick phase the frequencies k_1 c (1 + v_i / c) and k_2 c (1 - v_i / c) for the flights of both beams.
+    With the Doppler effect, a Bragg interferometer differed by up to 5e-7 rad per photon momentum (T = 1 s) and a resonant Raman pair by up to 1.4e-4 rad (depending on the mirror height);
+    the mass of the excited state in the laser phase gave 3e-8 rad.
     Note (previous version): The laser was tuned to the velocity of each arm at its own interaction, i.e. each arm and each ensemble had its own laser frequency for the same pulse.
     In a single photon gradiometer with the finite speed of light, this gave a spurious phase of 2 Q k L g^2 T^2 / c^2. """
     reference_g = model_g(
@@ -1272,28 +1282,6 @@ def numerical_phases(
     doppler_shift_pulse = list[Decimal]()
     for index in range(len(reference_velocity_pulse)):
         doppler_shift_pulse.append(reference_velocity_pulse[index] / c)
-
-    """ Velocity kick per unit momentum transfer (hbar k_eff): hbar / m (k_eff (1 - v^2 / (2 c^2)) + recoil_frequency v / c^2), divided by (1 + clock_mass_gain) for an atom in the excited state.
-    Included effects: First and second order Doppler shift and the clock mass gain. Higher order relativistic corrections are not included.
-    Without the Doppler effect (include_Doppler_effect = False), v = 0, i.e. the kick is hbar k_eff / m (in the ground state).
-    Used for the spatial kick phase of two-photon pulses, single photon pulses use single_photon_spatial_kick_phase and single_photon_kick_velocity. """
-
-    def doppler_and_mass_corrected_kick_velocity(
-        vel: Decimal,  # Velocity the laser frequency of the pulse is tuned to (reference_velocity_pulse), the same for both arms and both ensembles.
-        internal_state: str,  # Internal state of the atom before the interaction to know its mass for the kick velocity.
-    ) -> Decimal:
-
-        if not include_Doppler_effect:
-            vel = Decimal(0)
-
-        if internal_state == "g":
-            return (k_effective * (1 - Decimal(vel ** 2 / (2 * c ** 2))) + recoil_frequency * Decimal(vel / (c ** 2))) * hbar_over_m
-
-        elif internal_state == "e":
-            return (k_effective * (1 - Decimal(vel ** 2 / (2 * c ** 2))) + recoil_frequency * Decimal(vel / (c ** 2))) * hbar_over_m / (1 + clock_mass_gain)
-
-        else:
-            raise ValueError("Typo internal state.")
 
     def direction_sign(pulse: int) -> int:
 
@@ -1374,8 +1362,8 @@ def numerical_phases(
         """ Laser phase of the carrier that the light of a pulse carries from its emission to the arm (without noise, see laser_phase_noise_kick).
         The lasers run continuously: The carrier with the frequency w has the phase - w t at the time t, zero at t = 0. The frequency is the one of the light of the pulse, w = k c for
         single photon pulses and the difference w_1 - w_2 = (k_1 - k_2) c of both beams for two-photon pulses. Both lasers of a single photon interferometer share the carrier phase
-        (e.g. phase locked lasers). The Doppler tuning of the pulse (doppler_shift_pulse) and the detuning are offsets of the frequency, which start with zero phase at each emission, as for
-        a frequency that is set anew for every pulse. A phase continuous chirp of the Doppler tuning would instead cancel the gravity signal - k g T^2, as in a chirped gravimeter.
+        (e.g. phase locked lasers). The Doppler tuning of the pulse (doppler_shift_pulse) and the detuning are offsets of the frequency, which start with zero phase at the emission of each beam, as for
+        a frequency that is set anew for every pulse: The laser phase does not see them. A phase continuous chirp of the Doppler tuning would instead cancel the gravity signal - k g T^2, as in a chirped gravimeter.
         Only the photon that changes the internal state carries the carrier phase: s p_1 (- w t_emission) for a single photon pulse (see single_photon_spatial_kick_phase),
         p (- (w_1 - w_2) t_emission) for a Raman pulse (absorption from laser 1, stimulated emission into laser 2 for p > 0, see laser_phase_noise_kick).
         The momentum transfer only enters with its sign, since each photon carries the phase of its laser once, also with a detuning. An LMT pair absorbs from one laser and emits into
@@ -1782,9 +1770,6 @@ def numerical_phases(
         first_interaction_height = initial_height
         first_interaction_velocity = initial_velocity
 
-    """ Doppler parameter v / c of the laser frequency of the first pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
-    doppler_shift = doppler_shift_pulse[0]
-
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
     # ~~~~~ Mirror Jitter First Beam Splitter ~~~~~
     # ~~~ Laser Phase Noise First Beam Splitter ~~~
@@ -1802,10 +1787,10 @@ def numerical_phases(
 
         # Single photon pulses do not use the retro-reflection mirror: The mirror jitter only enters two-photon pulses.
         # The mirror displacement x changes the path of the retro-reflected beam (laser 1) by 2 x, the direct beam (laser 2) is not affected.
-        # The phase changes by 2 k_1 x, i.e. by k_eff x for k_1 = k_2. Laser 1 is Doppler tuned with (1 + v / c), as in the temporal kick phase.
-        k_vector_reflected_beam = k_vector_1 * (1 + doppler_shift)
-        kick_phase_jitter += (2 * trans_momentum_upper_path[0] * k_vector_reflected_beam * jitter)
-        kick_phase_jitter += (-2 * trans_momentum_lower_path[0] * k_vector_reflected_beam * jitter)
+        # The phase changes by 2 k_1 x, i.e. by k_eff x for k_1 = k_2, with the untuned k_1 as in the temporal kick phase.
+        # Note (previous version): k_1 was Doppler tuned by (1 + v / c).
+        kick_phase_jitter += (2 * trans_momentum_upper_path[0] * k_vector_1 * jitter)
+        kick_phase_jitter += (-2 * trans_momentum_lower_path[0] * k_vector_1 * jitter)
 
     if laser_phase_noise_bool:
         """ Laser phase noise of the emission time, see laser_phase_noise_kick (for two-photon pulses with the emission time of laser 2 of this pulse).
@@ -1860,25 +1845,19 @@ def numerical_phases(
         )
 
     else:
-        """ Two-photon pulse: momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity),
-        with the mass of the internal state after the pulse. Divided by hbar / m, it is the corrected wave number p k of the spatial kick phase below.
-        NOTE: The kick of the trajectories (see the first atom propagation) is p hbar k_eff / m instead (divided by 1 + clock_mass_gain in the excited state), without the
-        Doppler corrections - v^2 / (2 c^2) and recoil_frequency v / (k_eff c^2) of the phase (about 6e-16 relative for 10 m/s). Single photon pulses use the same momentum for both,
-        see single_photon_kick_velocity. """
-        first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+        """ Two-photon pulse: Wave number p k_eff of the spatial kick phase of each arm: momentum transfer (units of hbar k_eff) times k_eff = k_1 + k_2 of the untuned lasers
+        (see "One laser frequency per pulse"). The phase is the one of the light: It does not depend on the velocity or the mass of the atom, as for single photon pulses
+        (see single_photon_spatial_kick_phase). The kick of the trajectories (see the first atom propagation) is p hbar k_eff / m, divided by 1 + clock_mass_gain in the excited state.
+        Note (previous version): The wave number was the momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity),
+        with the mass of the internal state after the pulse, divided by hbar / m. """
+        first_spatial_kick_phase_wave_number_upper = (
             trans_momentum_upper_path[0]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[0],
-                internal_state = internal_state_upper_path[1]
-            ).normalize()
+            * k_effective
         )
 
-        first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+        first_spatial_kick_phase_wave_number_lower = (
             trans_momentum_lower_path[0]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[0],
-                internal_state = internal_state_lower_path[1]
-            ).normalize()
+            * k_effective
         )
 
         """ The first laser pulse will imprint the spatial phase p k (z - z_mirror) on the atoms, with the height above the mirror as the light measures it
@@ -1892,13 +1871,11 @@ def numerical_phases(
 
         upper_spatial_kick_phase_list.append(
             first_height_above_mirror.normalize()
-            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-            / hbar_over_m
+            * first_spatial_kick_phase_wave_number_upper.normalize()
         )
         lower_spatial_kick_phase_list.append(
             first_height_above_mirror.normalize()
-            * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-            / hbar_over_m
+            * first_spatial_kick_phase_wave_number_lower.normalize()
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1909,7 +1886,7 @@ def numerical_phases(
     if include_FSL_contribution:
         """ Light travel times, counted from the emission of the pulse. Only the two-photon pulses use them below.
         travel_time_laser_1: flight of laser 1 from the upper laser down to the mirror and back up to the atom.
-        travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom.
+        travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom (the name is from the previous version, which Doppler tuned laser 2 during this flight).
         travel_time_laser_2: delay of the emission of laser 2 after laser 1, s.t. both beams meet at the atom. """
         travel_time_laser_1 = relative_time_counter
         travel_time_laser_2_Doppler = (current_upper_laser_height - first_interaction_height) / c
@@ -1923,37 +1900,37 @@ def numerical_phases(
         if interaction_type[0] == "Two_Photon":
             """ In this two-photon case, both light fields need to be considered. """
 
-            """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
-            The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
-            Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
-            For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
-            If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles. """
+            """ Laser one travels up (after reflection) and laser two travels down. Each laser runs on its untuned frequency k_j c (see "One laser frequency per pulse"):
+            The atom absorbs from laser 1, - p k_1 c t_1 for its flight time t_1, and emits into laser 2, + p k_2 c (t_1 - t_2) for the delay of its emission and + p k_2 c t_2 for its flight time t_2.
+            Together with the spatial kick phase (two_photon_height_above_mirror), this is the phase of each laser at its own emission.
+            The additional global minus sign of laser 2 is there because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
+            If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles.
+            Note (previous version): The flights used the Doppler tuned frequencies k_1 c (1 + v / c) for laser 1 and k_2 c (1 - v / c) for laser 2, the delay of laser 2 the untuned k_2 c. """
 
             # ~~~~~~~~~~~~~~~~~~
             # ~~~ Upper Path ~~~
             # ~~~~~~~~~~~~~~~~~~
 
-            # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
+            # Laser 1: Travels down and then up to the atom.
             upper_imprinted_temporal_phase += (
-                - trans_momentum_upper_path[0] * travel_time_laser_1 * k_vector_1 * (1 + doppler_shift) * c
+                - trans_momentum_upper_path[0] * travel_time_laser_1 * k_vector_1 * c
             )
 
-            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
             upper_imprinted_temporal_phase += (trans_momentum_upper_path[0] * travel_time_laser_2 * k_vector_2 * c)
-            upper_imprinted_temporal_phase += (trans_momentum_upper_path[0] * travel_time_laser_2_Doppler * k_vector_2 * (1 - doppler_shift) * c)
+            upper_imprinted_temporal_phase += (trans_momentum_upper_path[0] * travel_time_laser_2_Doppler * k_vector_2 * c)
 
             # ~~~~~~~~~~~~~~~~~~
             # ~~~ Lower Path ~~~
             # ~~~~~~~~~~~~~~~~~~
 
-            # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
-            lower_imprinted_temporal_phase += (- trans_momentum_lower_path[0] * travel_time_laser_1 * k_vector_1 * (1 + doppler_shift) * c)
+            # Laser 1: Travels down and then up to the atom.
+            lower_imprinted_temporal_phase += (- trans_momentum_lower_path[0] * travel_time_laser_1 * k_vector_1 * c)
 
-            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
             lower_imprinted_temporal_phase += (trans_momentum_lower_path[0] * travel_time_laser_2 * k_vector_2 * c)
 
-            lower_imprinted_temporal_phase += (trans_momentum_lower_path[0] * travel_time_laser_2_Doppler * k_vector_2 * (1 - doppler_shift) * c)
+            lower_imprinted_temporal_phase += (trans_momentum_lower_path[0] * travel_time_laser_2_Doppler * k_vector_2 * c)
 
         elif interaction_type[0] == "Single_Photon":
             """ Single photon pulse: Each arm picks up the temporal part of the laser phase of the light travelling in the direction laser_direction[0], see single_photon_temporal_kick_phase.
@@ -2030,8 +2007,8 @@ def numerical_phases(
     """ Step 2:
     Next one appends the first time step after the beam splitter.
     For this we need to add the recoil velocity (trans_momentum_upper/lower_path[0] * hbar_over_m * k_effective) and include a factor of 1 / (1 + clock_mass_gain) for the higher mass of the atom in the excited state after the pulse.
-    NOTE: For two-photon pulses, this kick velocity has no Doppler and recoil correction, unlike the kick velocity of the spatial kick phase (doppler_and_mass_corrected_kick_velocity).
-    The difference is of relative order v^2 / c^2. Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
+    NOTE: For two-photon pulses, this kick velocity has no Doppler and recoil correction, as the wave number p k_eff of the spatial kick phase.
+    Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v).
     With this velocity the atom is propagated through the first time window (exactly as in the while-loop below), so that the atom and the absolute time counter stay in sync. Otherwise each segment is one time window short and the next pulse hits the atom at z(T - dt).
     We also increase the absolute time counter after this step for each path.
     """
@@ -2369,12 +2346,9 @@ def numerical_phases(
         """ All noise contributions of this pulse to the upper arm, as in the first beam splitter, and its carrier phase. They are added to kick_phase_jitter and laser_carrier_kick_phase,
         which hold the phase upper minus lower arm, i.e. the upper arm enters with a plus sign. """
 
-        """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
-        doppler_shift_upper = doppler_shift_pulse[index + 1]
-
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             """ Mirror jitter, only for two-photon pulses: The mirror displacement x at the reflection time of laser 1 (mirror_reflection_time, the same for both arms)
-            changes the path of the retro-reflected beam by 2 x, i.e. the phase by 2 p k_1 x with k_1 Doppler tuned by (1 + v / c). """
+            changes the path of the retro-reflected beam by 2 x, i.e. the phase by 2 p k_1 x with the untuned k_1, as in the first beam splitter. """
             jitter = Decimal(
                 create_displacement_noise_at_time(
                     random_phases = random_phases_mirror_jitter,
@@ -2382,9 +2356,7 @@ def numerical_phases(
                 )
             )
 
-            k_vector_reflected_beam = k_vector_1 * (1 + doppler_shift_upper)
-
-            kick_phase_jitter += (2 * trans_momentum_upper_path[index + 1] * k_vector_reflected_beam * jitter)
+            kick_phase_jitter += (2 * trans_momentum_upper_path[index + 1] * k_vector_1 * jitter)
 
         if laser_phase_noise_bool:
             """ Laser phase noise of the emission time, see laser_phase_noise_kick. For two-photon pulses, the flight time of laser 1 to the upper arm
@@ -2557,9 +2529,6 @@ def numerical_phases(
         """ All noise contributions of this pulse to the lower arm, as for the upper arm, and its carrier phase.
         The lower arm enters kick_phase_jitter and laser_carrier_kick_phase (upper minus lower arm) with a minus sign. """
 
-        """ Doppler parameter v / c of the laser frequency of the pulse, the same as for the upper arm (see doppler_shift_pulse). """
-        doppler_shift_lower = doppler_shift_pulse[index + 1]
-
         if mirror_jitter_bool and interaction_type[index + 1] == "Two_Photon":
             """ Mirror jitter at the reflection time of laser 1, the same time as for the upper arm and for all ensembles driven by the pulse (see mirror_reflection_time),
             s.t. a common mirror displacement cancels in a gradiometer. Within one interferometer, the arms do not cancel: For the mirror pulse of a Mach-Zehnder interferometer
@@ -2571,9 +2540,7 @@ def numerical_phases(
                 )
             )
 
-            k_vector_reflected_beam = k_vector_1 * (1 + doppler_shift_lower)
-
-            kick_phase_jitter += (- 2 * trans_momentum_lower_path[index + 1] * k_vector_reflected_beam * jitter)
+            kick_phase_jitter += (- 2 * trans_momentum_lower_path[index + 1] * k_vector_1 * jitter)
 
         if laser_phase_noise_bool:
             """ Laser phase noise of the emission time, with a minus sign for the lower arm, see laser_phase_noise_kick. Laser 1 has the same emission time for both arms,
@@ -2620,25 +2587,19 @@ def numerical_phases(
             )
 
         else:
-            """ Two-photon pulse: The spatial kick phase is p k (z - z_reference) with the Doppler and mass corrected wave number, as in the first beam splitter. """
+            """ Two-photon pulse: The spatial kick phase is p k_eff (z - z_mirror) with k_eff of the untuned lasers, as in the first beam splitter. """
 
-            """ Velocity change of each arm by this pulse: momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity)
-            at the reference velocity of the pulse, with the mass of the internal state after the pulse (internal_state_upper_path[index + 2]).
-            Divided by hbar / m, it is the corrected wave number p k of the spatial kick phase below. """
-            next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+            """ Wave number p k_eff of the spatial kick phase of each arm: momentum transfer times k_eff of the untuned lasers, as in the first beam splitter.
+            Note (previous version): The wave number was the momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity)
+            at the reference velocity of the pulse, with the mass of the internal state after the pulse, divided by hbar / m. """
+            next_spatial_kick_phase_wave_number_upper = (
                 trans_momentum_upper_path[index + 1]
-                * doppler_and_mass_corrected_kick_velocity(
-                    vel = reference_velocity_pulse[index + 1],
-                    internal_state = internal_state_upper_path[index + 2]
-                ).normalize()
+                * k_effective
             )
 
-            next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+            next_spatial_kick_phase_wave_number_lower = (
                 trans_momentum_lower_path[index + 1]
-                * doppler_and_mass_corrected_kick_velocity(
-                    vel = reference_velocity_pulse[index + 1],
-                    internal_state = internal_state_lower_path[index + 2]
-                ).normalize()
+                * k_effective
             )
 
             """ This laser pulse imprints the spatial phase p k (z - z_mirror) on the atoms, with the height of each arm above the mirror as the light measures it
@@ -2657,13 +2618,11 @@ def numerical_phases(
 
             upper_spatial_kick_phase_list.append(
                 next_height_above_mirror_upper.normalize()
-                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-                / hbar_over_m
+                * next_spatial_kick_phase_wave_number_upper.normalize()
             )
             lower_spatial_kick_phase_list.append(
                 next_height_above_mirror_lower.normalize()
-                * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-                / hbar_over_m
+                * next_spatial_kick_phase_wave_number_lower.normalize()
             )
 
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2676,7 +2635,7 @@ def numerical_phases(
             """ Light travel times of both arms, counted from the emission of the pulse (as in the first beam splitter):
             travel_time_laser_1: flight of the light to the arm, i.e. its relative time counter (two-photon pulses: laser 1 from the upper laser down to the mirror and back up to the atom).
             Both types of pulses use it for the light travel step below.
-            travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom.
+            travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom (the name is from the previous version, which Doppler tuned laser 2 during this flight).
             travel_time_laser_2: delay of the emission of laser 2 after laser 1, s.t. both beams meet at the atom.
             The times of laser 2 are only used by two-photon pulses. current_upper_laser_height is the one of the lower path calculation above;
             both paths take it at the same emission time, so it is the same for both arms.
@@ -2705,46 +2664,44 @@ def numerical_phases(
             if interaction_type[index + 1] == "Two_Photon":
                 """ In this two-photon case, both light fields need to be considered. """
 
-                """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
-                The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
-                Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-                The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
-                For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
+                """ Laser one travels up (after reflection) and laser two travels down. Each laser runs on its untuned frequency k_j c, as in the first beam splitter:
+                - p k_1 c t_1 for the flight of laser 1, + p k_2 c (t_1 - t_2) for the delay of the emission of laser 2 and + p k_2 c t_2 for its flight.
+                The additional global minus sign of laser 2 is there because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
                 If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles.
-                The Doppler parameter v / c of the pulse is the same for both arms (doppler_shift_upper = doppler_shift_lower). """
+                Note (previous version): The flights used the Doppler tuned frequencies k_1 c (1 + v / c) for laser 1 and k_2 c (1 - v / c) for laser 2, the delay of laser 2 the untuned k_2 c. """
 
                 # ~~~~~~~~~~~~~~~~~~
                 # ~~~ Upper Path ~~~
                 # ~~~~~~~~~~~~~~~~~~
 
-                # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
+                # Laser 1: Travels down and then up to the atom.
                 upper_imprinted_temporal_phase += (
-                    - trans_momentum_upper_path[index + 1] * travel_time_laser_1_upper * k_vector_1 * (1 + doppler_shift_upper) * c
+                    - trans_momentum_upper_path[index + 1] * travel_time_laser_1_upper * k_vector_1 * c
                 )
 
-                # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+                # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
                 upper_imprinted_temporal_phase += (
                     trans_momentum_upper_path[index + 1] * travel_time_laser_2_upper * k_vector_2 * c
                 )
                 upper_imprinted_temporal_phase += (
-                    trans_momentum_upper_path[index + 1] * travel_time_laser_2_Doppler_upper * k_vector_2 * (1 - doppler_shift_upper) * c
+                    trans_momentum_upper_path[index + 1] * travel_time_laser_2_Doppler_upper * k_vector_2 * c
                 )
 
                 # ~~~~~~~~~~~~~~~~~~
                 # ~~~ Lower Path ~~~
                 # ~~~~~~~~~~~~~~~~~~
 
-                # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
+                # Laser 1: Travels down and then up to the atom.
                 lower_imprinted_temporal_phase += (
-                    - trans_momentum_lower_path[index + 1] * travel_time_laser_1_lower * k_vector_1 * (1 + doppler_shift_lower) * c
+                    - trans_momentum_lower_path[index + 1] * travel_time_laser_1_lower * k_vector_1 * c
                 )
 
-                # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+                # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
                 lower_imprinted_temporal_phase += (
                     trans_momentum_lower_path[index + 1] * travel_time_laser_2_lower * k_vector_2 * c
                 )
                 lower_imprinted_temporal_phase += (
-                    trans_momentum_lower_path[index + 1] * travel_time_laser_2_Doppler_lower * k_vector_2 * (1 - doppler_shift_lower) * c
+                    trans_momentum_lower_path[index + 1] * travel_time_laser_2_Doppler_lower * k_vector_2 * c
                 )
 
             elif interaction_type[index + 1] == "Single_Photon":
@@ -2824,8 +2781,7 @@ def numerical_phases(
         (interferometer.upper_relaunches / lower_relaunches, e.g. by Bloch oscillations, without a laser phase), plus the kick of the pulse:
         Single photon pulses use single_photon_kick_velocity (momentum of the light and conservation of the momentum m v), two-photon pulses p hbar k_eff / m,
         divided by (1 + clock_mass_gain) for the higher mass of the atom in the excited state after the pulse (internal_state_upper_path[index + 2]).
-        NOTE: As after the first pulse, this two-photon kick velocity has no Doppler and recoil correction, unlike the wave number of the spatial kick phase
-        (doppler_and_mass_corrected_kick_velocity). The difference is of relative order v^2 / c^2.
+        NOTE: As after the first pulse, this two-photon kick velocity has no Doppler and recoil correction, as the wave number p k_eff of the spatial kick phase.
         The kicked atom is propagated through the first time window (as in the while-loop below), so that atom and absolute time counter stay in sync. """
         if upper_relaunches is not None:
             relaunch_vel = Decimal(upper_relaunches[index + 1])
@@ -3167,9 +3123,6 @@ def numerical_phases(
     """ All noise contributions of the last pulse to the upper arm and its carrier phase, as for the middle pulses: The upper arm enters kick_phase_jitter and laser_carrier_kick_phase
     (upper minus lower arm) with a plus sign. """
 
-    """ Doppler parameter v / c of the laser frequency of the pulse, the same for both arms and both ensembles (see doppler_shift_pulse). """
-    doppler_shift_upper = doppler_shift_pulse[-1]
-
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         """ Mirror jitter, only for two-photon pulses: 2 p k_1 x at the reflection time of laser 1, as for the middle pulses. """
         jitter = Decimal(
@@ -3179,9 +3132,8 @@ def numerical_phases(
             )
         )
 
-        k_vector_reflected_beam = k_vector_1 * (1 + doppler_shift_upper)
         kick_phase_jitter += (
-            2 * trans_momentum_upper_path[-1] * k_vector_reflected_beam * jitter
+            2 * trans_momentum_upper_path[-1] * k_vector_1 * jitter
         )
 
     if laser_phase_noise_bool:
@@ -3354,9 +3306,6 @@ def numerical_phases(
     """ All noise contributions of the last pulse to the lower arm and its carrier phase, as for the middle pulses: The lower arm enters kick_phase_jitter and laser_carrier_kick_phase
     (upper minus lower arm) with a minus sign. """
 
-    """ Doppler parameter v / c of the laser frequency of the pulse, the same as for the upper arm (see doppler_shift_pulse). """
-    doppler_shift_lower = doppler_shift_pulse[-1]
-
     if mirror_jitter_bool and interaction_type[-1] == "Two_Photon":
         """ Mirror jitter at the reflection time of laser 1, the same time as for the upper arm (see the middle pulses). """
         jitter = Decimal(
@@ -3366,9 +3315,7 @@ def numerical_phases(
             )
         )
 
-        k_vector_reflected_beam = k_vector_1 * (1 + doppler_shift_lower)
-
-        kick_phase_jitter += (- 2 * trans_momentum_lower_path[-1] * k_vector_reflected_beam * jitter)
+        kick_phase_jitter += (- 2 * trans_momentum_lower_path[-1] * k_vector_1 * jitter)
 
     if laser_phase_noise_bool:
         """ Laser phase noise of the emission time, with a minus sign for the lower arm, see laser_phase_noise_kick and the middle pulses. """
@@ -3412,22 +3359,16 @@ def numerical_phases(
         )
 
     else:
-        """ Two-photon pulse: Velocity change of each arm by the last pulse, i.e. momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff
-        (doppler_and_mass_corrected_kick_velocity) at the reference velocity of the pulse, with the mass of the internal state after the pulse (internal_state_upper_path[-1]).
-        Divided by hbar / m, it is the corrected wave number p k of the spatial kick phase below. """
-        last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper = (
+        """ Two-photon pulse: Wave number p k_eff of the spatial kick phase of each arm, i.e. momentum transfer times k_eff of the untuned lasers, as for the other pulses.
+        Note (previous version): The wave number was the momentum transfer times the Doppler and mass corrected kick velocity per hbar k_eff (doppler_and_mass_corrected_kick_velocity)
+        at the reference velocity of the pulse, with the mass of the internal state after the pulse, divided by hbar / m. """
+        last_spatial_kick_phase_wave_number_upper = (
             trans_momentum_upper_path[-1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[-1],
-                internal_state = internal_state_upper_path[-1]
-            ).normalize()
+            * k_effective
         )
-        last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower = (
+        last_spatial_kick_phase_wave_number_lower = (
             trans_momentum_lower_path[-1]
-            * doppler_and_mass_corrected_kick_velocity(
-                vel = reference_velocity_pulse[-1],
-                internal_state = internal_state_lower_path[-1]
-            ).normalize()
+            * k_effective
         )
 
         """ The last laser pulse imprints the spatial phase p k (z - z_mirror) on the atoms, with the height of each arm above the mirror as the light measures it
@@ -3446,13 +3387,11 @@ def numerical_phases(
 
         upper_spatial_kick_phase_list.append(
             last_height_above_mirror_upper.normalize()
-            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
-            / hbar_over_m
+            * last_spatial_kick_phase_wave_number_upper.normalize()
         )
         lower_spatial_kick_phase_list.append(
             last_height_above_mirror_lower.normalize()
-            * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
-            / hbar_over_m
+            * last_spatial_kick_phase_wave_number_lower.normalize()
         )
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -3464,7 +3403,7 @@ def numerical_phases(
         """ Light travel times of both arms, counted from the emission of the pulse (as for the middle pulses):
         travel_time_laser_1: flight of the light to the arm, i.e. its relative time counter (two-photon pulses: laser 1 from the upper laser down to the mirror and back up to the atom).
         Both types of pulses use it for the light travel step below.
-        travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom.
+        travel_time_laser_2_Doppler: flight of laser 2 from the upper laser down to the atom (the name is from the previous version, which Doppler tuned laser 2 during this flight).
         travel_time_laser_2: delay of the emission of laser 2 after laser 1, s.t. both beams meet at the atom.
         The times of laser 2 are only used by two-photon pulses. current_upper_laser_height is the one of the lower path calculation above;
         both paths take it at the same emission time, so it is the same for both arms.
@@ -3487,48 +3426,46 @@ def numerical_phases(
         if interaction_type[-1] == "Two_Photon":
             """ In this two-photon case, both light fields need to be considered. """
 
-            """ Comment on Doppler shift convention: Laser one travels up (after reflection) and laser two travels down.
-            The signs for the Doppler effect are therefore positive for laser one and negative for laser two.
-            Because laser one has a positive k vector (traveling upwards), atoms with positive velocity are "moving away" from the light field -- hence the atoms see a lower frequency of the light field one.
-            The light field is therefore detuned in the opposite direction, i.e. it is tuned with a positive Doppler shift: Laser 1 has the frequency k_1 c (1 + v / c), laser 2 the frequency k_2 c (1 - v / c), with the reference velocity v of the pulse (see doppler_shift_pulse).
-            For the second laser it is the other way around. And with an additional global minus sign, because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
+            """ Laser one travels up (after reflection) and laser two travels down. Each laser runs on its untuned frequency k_j c, as in the first beam splitter:
+            - p k_1 c t_1 for the flight of laser 1, + p k_2 c (t_1 - t_2) for the delay of the emission of laser 2 and + p k_2 c t_2 for its flight.
+            The additional global minus sign of laser 2 is there because the photon is emitted into the light field, the phase is therefore subtracted from the atom.
             If the atom is kicked downwards, this is taken into account by the trans_momentum variables -- emission and absorption then switch roles.
-            The Doppler parameter v / c of the pulse is the same for both arms (doppler_shift_upper = doppler_shift_lower). """
+            Note (previous version): The flights used the Doppler tuned frequencies k_1 c (1 + v / c) for laser 1 and k_2 c (1 - v / c) for laser 2, the delay of laser 2 the untuned k_2 c. """
 
             # ~~~~~~~~~~~~~~~~~~
             # ~~~ Upper Path ~~~
             # ~~~~~~~~~~~~~~~~~~
 
-            # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
+            # Laser 1: Travels down and then up to the atom.
             upper_imprinted_temporal_phase += (
-                - trans_momentum_upper_path[-1] * travel_time_laser_1_upper * k_vector_1 * (1 + doppler_shift_upper) * c
+                - trans_momentum_upper_path[-1] * travel_time_laser_1_upper * k_vector_1 * c
             )
 
-            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
             upper_imprinted_temporal_phase += (
                 trans_momentum_upper_path[-1] * travel_time_laser_2_upper * k_vector_2 * c
             )
 
             upper_imprinted_temporal_phase += (
-                trans_momentum_upper_path[-1] * travel_time_laser_2_Doppler_upper * k_vector_2 * (1 - doppler_shift_upper) * c
+                trans_momentum_upper_path[-1] * travel_time_laser_2_Doppler_upper * k_vector_2 * c
             )
 
             # ~~~~~~~~~~~~~~~~~~
             # ~~~ Lower Path ~~~
             # ~~~~~~~~~~~~~~~~~~
 
-            # Laser 1: Travels down and then up to the atom. For its whole travel time it is Doppler detuned.
+            # Laser 1: Travels down and then up to the atom.
             lower_imprinted_temporal_phase += (
-                - trans_momentum_lower_path[-1] * travel_time_laser_1_lower * k_vector_1 * (1 + doppler_shift_lower) * c
+                - trans_momentum_lower_path[-1] * travel_time_laser_1_lower * k_vector_1 * c
             )
 
-            # Laser 2: Two contributions, the delay of its emission (no Doppler detuning) and its flight down to the atom (with Doppler detuning).
+            # Laser 2: Two contributions, the delay of its emission and its flight down to the atom.
             lower_imprinted_temporal_phase += (
                 trans_momentum_lower_path[-1] * travel_time_laser_2_lower * k_vector_2 * c
             )
 
             lower_imprinted_temporal_phase += (
-                trans_momentum_lower_path[-1] * travel_time_laser_2_Doppler_lower * k_vector_2 * (1 - doppler_shift_lower) * c
+                trans_momentum_lower_path[-1] * travel_time_laser_2_Doppler_lower * k_vector_2 * c
             )
 
         elif interaction_type[-1] == "Single_Photon":

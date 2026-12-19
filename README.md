@@ -27,7 +27,7 @@ with 45-digit `Decimal` precision and returns the propagation, separation and la
 
 - **Arbitrary pulse sequences:** Mach-Zehnder, multi-diamond and other geometries, large momentum transfer (LMT, with the finite speed of light as one light pulse per photon momentum) and relaunches.
 - **Two-photon and single photon transitions:** Raman/Bragg pulses as well as clock transitions with internal states, including the mass defect of the excited state.
-- **Finite speed of light:** The photon travel time to each arm is resolved for every pulse, optionally with Doppler tuned lasers.
+- **Finite speed of light:** The photon travel time to each arm is resolved for every pulse, optionally with Doppler tuned lasers for single photon pulses.
 - **Gravitational field:** Homogeneous or with a constant gradient, with g and the gravity gradient as parameters, plus additional global accelerations.
 - **Signals and noise:** Gravitational waves, white laser phase noise, white mirror jitter, gravity gradient noise (underground, seismic and atmospheric models) and tungsten test masses.
 - **Tides:** The tidal acceleration of the Sun and the Moon for any location and time (astropy ephemerides).
@@ -89,7 +89,7 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
 - **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
   two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
 - **Laser carrier phase:** The lasers run continuously. With `include_internal_state_changes = True`, the photon that changes the internal state carries the carrier phase - ω t of its emission time,
-  zero at t = 0, with ω = k c for single photon pulses and ω_1 - ω_2 = (k_1 - k_2) c for Raman pulses. The Doppler tuning and the detuning start with zero phase at each pulse.
+  zero at t = 0, with ω = k c for single photon pulses and ω_1 - ω_2 = (k_1 - k_2) c for Raman pulses. The Doppler tuning and the detuning start with zero phase at the emission of each beam, so the laser phase does not see them.
   For a laser on resonance, this cancels the internal phase of the excited state. In a closed interferometer, the carrier phases cancel anyway.
 - **Accuracy:** PHASE evaluates the phases with 45 significant digits, also in worker threads, and leaves your `Decimal` context unchanged.
   Your own arithmetic on the results runs at your precision (28 digits by default), and its rounding error is far below the discretization error.
@@ -105,7 +105,11 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   and PHASE computes the phase of a single pair of trajectories, while the phase of an open interferometer depends on the initial velocity and washes out the contrast of a thermal cloud.
 - **One dimension:** Atoms and light move along the vertical axis. Rotations (Sagnac and Coriolis terms), transverse motion and wavefront aberrations are not modeled.
 - **Instantaneous pulses:** Every laser pulse is a momentum kick at the moment the light reaches the atom. Finite pulse durations, Rabi dynamics, populations and contrast are not modeled, PHASE returns phases only.
-- **Momentum kick:** Single photon pulses transfer the momentum of the Doppler tuned light, with momentum conservation for the mass defect of the excited state. Two-photon kicks include the first and second order Doppler shift and the mass defect. Higher order relativistic corrections are not included.
+- **Momentum kick:** Single photon pulses transfer the momentum of the Doppler tuned light, with momentum conservation for the mass defect of the excited state. Two-photon pulses kick with ħ k_eff / m (with the mass defect of the excited state).
+  Higher order relativistic corrections are not included.
+- **Doppler tuning of two-photon pulses:** Each laser runs on its fixed frequency and is tuned only right at its emission, so the laser phase of a Bragg or Raman pulse is that of the untuned lasers
+  (the fixed frequencies of Dimopoulos et al. 2008, [10.1103/PhysRevD.78.042003](https://doi.org/10.1103/PhysRevD.78.042003)), and `include_Doppler_effect` only acts on single photon pulses.
+  Phase continuous frequency chirps, as in gravimeters, are not modeled.
 - **Mirror jitter** only enters two-photon pulses. For single photon pulses, it is ignored.
 
 Trajectories in three dimensions (with the Coriolis and Eötvös effect and wavefront aberrations) and finite pulse durations are planned, see the [roadmap](https://github.com/MichaelWernerPhysics/PHASE/wiki#roadmap).

@@ -678,6 +678,103 @@ def test_two_photon_mzi_measures_g_with_finite_speed_of_light(T, initial_velocit
     assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k, T = T), reference = expected_g) < 1e-12
 
 
+''' The laser phase of two-photon pulses does not see the Doppler tuning: Each laser runs on its untuned frequency and is only tuned right at its own emission, s.t. the imprinted phase is the
+phase of each untuned laser at its own emission (see "One laser frequency per pulse" in numerical_phases). These are the fixed laser frequencies of Dimopoulos et al., Phys. Rev. D 78,
+042003 (2008), doi:10.1103/PhysRevD.78.042003. include_Doppler_effect therefore changes no part of the phase of a Bragg or Raman MZI, with and without the finite speed of light
+(measured: exactly zero). The mirror is at -30 m, s.t. the height above the mirror, which the previous version multiplied with the tuned wave numbers, is large.
+Note (previous version): The laser phase was the one of tuned lasers. With the Doppler effect, the Bragg MZI differed by 7.5e-8 rad (v0 = 0) and 5.2e-7 rad (v0 = g T), with and without
+the finite speed of light, and the resonant Raman MZI by 1.4e-4 rad (v0 = 0) and 4.6e-7 rad (v0 = g T) with it. '''
+@pytest.mark.parametrize("include_FSL", [False, True])
+@pytest.mark.parametrize("initial_velocity", [Decimal(0), DEFAULT_G])
+@pytest.mark.parametrize("pulse_type", ["Bragg", "Raman"])
+def test_two_photon_laser_phase_does_not_see_the_doppler_tuning(pulse_type, initial_velocity, include_FSL):
+    if pulse_type == "Raman":
+        clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
+        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+
+    else:
+        k_vector = [k_raman / 2, k_raman / 2]
+
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(
+            T = 1,
+            interaction_type = "Two_Photon",
+            clock = pulse_type == "Raman",
+            k_vector = k_vector,
+            lower_laser_height = -30,
+            baseline = 60
+        ),
+        initial_height = 0,
+        initial_velocity = initial_velocity,
+        gravity_model = "homogeneous",
+        include_FSL_contribution = include_FSL,
+        include_internal_state_changes = pulse_type == "Raman"
+    )
+    tuned = numerical_phases(include_Doppler_effect = True, **settings)
+    untuned = numerical_phases(include_Doppler_effect = False, **settings)
+
+    for part in range(3):
+        assert abs(tuned[part] - untuned[part]) < Decimal(10) ** -35
+
+
+''' Raman pulses change the internal state. With the internal states (include_internal_state_changes) and a resonant pair of beams, k_1 - k_2 = w_a / c, the Raman MZI differs from the
+Bragg MZI with the same k_eff by the rows 13, 14 and 26 of Table I of Dimopoulos et al., Phys. Rev. D 78, 042003 (2008), doi:10.1103/PhysRevD.78.042003. In the sign of this code
+(upper minus lower arm, leading phase - k_eff g T^2): - 2 w_a g^2 T^3 / c^2 + 2 w_a g v_0 T^2 / c^2 + hbar k_eff w_a g T^2 / (m c^2), with the launch velocity v_0 before the first pulse.
+Without the finite speed of light, the remainder is the next order of the mass defect, - clock_mass_gain = - 3.4e-16 of the last row (measured, the same for all cases below).
+With the finite speed of light, the rows change at the order v / c: measured up to 2.8e-11 rad (5.2e-4 of the last row).
+Note (previous version): The spatial kick phase used the wave number k_eff / (1 + clock_mass_gain) for an arm in the excited state after the pulse. The phase of the light
+does not depend on the mass of the atom: This added clock_mass_gain k_eff T (v_0 - g T / 2) to the phase (-/+ 2.7e-8 rad for T = 1 s and v_0 = 0 / g T), i.e. half of the last row. '''
+@pytest.mark.parametrize("include_FSL", [False, True])
+@pytest.mark.parametrize("T, initial_velocity", [
+    (Decimal(1), Decimal(0)),
+    (Decimal(1), DEFAULT_G),
+    (Decimal("0.5"), Decimal(10)),
+])
+def test_raman_mzi_differs_from_bragg_mzi_by_the_internal_energy_terms(T, initial_velocity, include_FSL):
+    clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
+    hbar_over_m = Decimal(scp.hbar / (87 * scp.proton_mass))
+    settings: dict[str, Any] = dict(
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = include_FSL,
+        include_Doppler_effect = True
+    )
+    raman_phase = total_phase(
+        interferometer = mzi(
+            T = T,
+            interaction_type = "Two_Photon",
+            clock = True,
+            k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)],
+            lower_laser_height = -30,
+            baseline = 60
+        ),
+        include_internal_state_changes = True,
+        **settings
+    )
+    bragg_phase = total_phase(
+        interferometer = mzi(
+            T = T,
+            interaction_type = "Two_Photon",
+            k_vector = [k_raman / 2, k_raman / 2],
+            lower_laser_height = -30,
+            baseline = 60
+        ),
+        **settings
+    )
+
+    row_13 = - 2 * clock_frequency * DEFAULT_G ** 2 * T ** 3 / c ** 2
+    row_14 = 2 * clock_frequency * DEFAULT_G * initial_velocity * T ** 2 / c ** 2
+    row_26 = hbar_over_m * k_raman * clock_frequency * DEFAULT_G * T ** 2 / c ** 2
+    remainder = raman_phase - bragg_phase - (row_13 + row_14 + row_26)
+
+    assert abs(row_26) > Decimal(10) ** -8
+
+    if include_FSL:
+        assert abs(remainder / row_26) < Decimal(10) ** -3
+
+    else:
+        assert abs(remainder / row_26) < Decimal(10) ** -15
+
+
 ''' In a homogeneous field, the total phase does not depend on the detection time: The propagation phase accumulated after the last pulse is cancelled by the change of the separation phase.
 detection_time = 0 and detection_time > 0 run through different code paths, and both arms have to end at the same time. Measured: below 3.2e-34 rad.
 Note (previous version): The test allowed 1e-15, and the phases differed by up to 2.5e-18 rad, also for the two-photon MZI (all in g). This was the rounding of the rest energy - c^2,
@@ -2028,8 +2125,8 @@ def test_mirror_jitter_is_taken_at_the_reflection_times():
     assert abs(noise - expected) < 10 ** -20
 
 
-''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, and the reflected beam of a pulse has the same frequency for both (one laser frequency per pulse,
-see test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse). The mirror jitter therefore cancels exactly, with and without the Doppler effect. With the interaction times,
+''' Both ensembles of a two-photon gradiometer see the mirror at the same reflection times, and the reflected beam of a pulse has the same untuned wave number k_1 for both
+(see test_mirror_jitter_does_not_see_the_doppler_tuning). The mirror jitter therefore cancels exactly, with and without the Doppler effect. With the interaction times,
 it would not: they differ by Delta z / c between both ensembles.
 Note (previous version): With the Doppler effect, the reflected beam was tuned to the velocity of each arm at its interaction, which differs by g Delta z / c between the ensembles, i.e. the
 k-vectors differed by g Delta z / c^2 = 5e-16 (relative) and the mirror jitter cancelled only up to this fraction. '''
@@ -2083,11 +2180,14 @@ def test_mirror_jitter_cancels_in_two_photon_gradiometer():
     assert abs(gradiometer_noise(include_Doppler_effect = True)) < 10 ** -20
 
 
-''' One laser frequency per pulse: Laser 1 of pulse i is tuned to the reference velocity v_i = v_0 - g t_i at the nominal pulse time t_i, plus the relaunches of the earlier pulses (mean of both arms),
-without the recoils. Both arms share this frequency, although they move with different velocities. It enters the mirror jitter with the wave number k_1 (1 + v_i / c) of the reflected beam,
-i.e. the MZI picks up 2 k_1 (1 + v_i / c) w_i x(t_i + baseline / c) with the weights w = (1, -2, 1) at the reflection times. With the velocity of each arm, the weights would differ by
-v_rec / c = 4e-11 (relative), without the relaunches by 0.1 / c = 3e-10. The relaunch lists end before the last pulse: A relaunch at the last pulse has no effect. '''
-def test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse():
+''' The laser phase of two-photon pulses does not see the Doppler tuning (see "One laser frequency per pulse" in numerical_phases): Laser 1 runs on its untuned frequency, so the mirror jitter
+enters with the untuned wave number k_1 of the reflected beam, i.e. the MZI picks up 2 k_1 w_i x(t_i + baseline / c) with the weights w = (1, -2, 1) at the reflection times,
+with and without the Doppler effect. The relaunches change the velocities of the arms, but not the weights. The relaunch lists end before the last pulse: A relaunch at the last pulse has no effect.
+Note (previous version): The weights were 2 k_1 (1 + v_i / c) w_i with the reference velocity v_i = v_0 - g t_i of pulse i at the nominal pulse time t_i, plus the relaunches of the
+earlier pulses (mean of both arms), i.e. larger by up to 3.3e-8 (relative). The test was test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse. Only single photon pulses
+use the reference velocity now (photon_wave_number). '''
+@pytest.mark.parametrize("include_Doppler_effect", [True, False])
+def test_mirror_jitter_does_not_see_the_doppler_tuning(include_Doppler_effect):
     T = Decimal(1)
     initial_velocity = Decimal(10)
     k_1 = k_raman / 2
@@ -2108,22 +2208,16 @@ def test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse():
         initial_velocity = initial_velocity,
         random_phases_mirror_jitter = random_phases,
         include_FSL_contribution = True,
-        include_Doppler_effect = True
+        include_Doppler_effect = include_Doppler_effect
     )
     noise_free_phase = total_phase(
         interferometer = interferometer,
         initial_velocity = initial_velocity,
         include_FSL_contribution = True,
-        include_Doppler_effect = True
+        include_Doppler_effect = include_Doppler_effect
     )
     noise = noisy_phase - noise_free_phase
 
-    """ Reference velocities of the three pulses: the mean relaunch is 0.1 m/s at the first pulse and 0.2 m/s at the second. """
-    reference_velocities = [
-        initial_velocity,
-        initial_velocity - DEFAULT_G * T + Decimal("0.1"),
-        initial_velocity - 2 * DEFAULT_G * T + Decimal("0.1") + Decimal("0.2")
-    ]
     weights = [1, -2, 1]
 
     expected = Decimal(0)
@@ -2134,7 +2228,7 @@ def test_laser_frequency_is_tuned_to_the_reference_velocity_of_the_pulse():
                 time = index * T + baseline / c
             )
         )
-        expected += 2 * k_1 * (1 + reference_velocities[index] / c) * weights[index] * position
+        expected += 2 * k_1 * weights[index] * position
 
     assert expected != 0
     assert abs(noise - expected) < 10 ** -20
