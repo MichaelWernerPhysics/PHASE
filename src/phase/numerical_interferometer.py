@@ -1436,22 +1436,33 @@ def numerical_phases(
 
         """ Height of the atom above the retro-reflection mirror as the light of a two-photon pulse measures it, i.e. the height z - z_mirror of its spatial kick phase p k (z - z_mirror).
         Both beams have to meet at the atom: Laser 1 takes the long way via the mirror (travel time t_1), laser 2 the direct way from the upper laser (travel time t_2).
-        Laser 2 is therefore emitted later than laser 1 by the delay t_1 - t_2 = 2 (z - z_mirror) / c, during which its phase evolves with w_2 (see emission_time_of_laser_2).
-        This delay is where the spatial kick phase comes from: k_2 c (t_1 - t_2) = 2 k_2 (z - z_mirror). Hence the height is c (t_1 - t_2) / 2.
-        A gravitational wave stretches all heights as seen by the light, so both travel times and the delay grow by (1 + h / 2): t_1 is the travel time of the photon search
+        With the baseline B between the upper laser and the mirror, laser 1 measures the height as c t_1 - B and laser 2 as B - c t_2. The spatial kick phase is
+        p (k_1 (c t_1 - B) + k_2 (B - c t_2)), so the height is the mean of both, weighted with the wave numbers.
+        Together with the temporal kick phase - p (k_1 - k_2) c t_1, this is p k_2 c (t_1 - t_2) (up to the constant p (k_1 - k_2) B, which cancels in a closed interferometer):
+        Laser 2 is emitted later than laser 1 by the delay t_1 - t_2 = 2 (z - z_mirror) / c, during which its phase evolves with w_2 (see emission_time_of_laser_2).
+        The imprinted phase is the phase of each laser at its own emission, as for single photon pulses.
+        A gravitational wave stretches all heights as seen by the light, so both travel times grow by (1 + h / 2): t_1 is the travel time of the photon search
         (with the stretched heights), and t_2 = (z_upper - z) (1 + h(t_emission) / 2) / c with the strain at the emission of the pulse, as for the stretched heights of the photon search.
+        B is the baseline without the wave.
         This is the gravitational wave signal of two-photon pulses: The atom gives the photon energy back at once and keeps only hbar (w_1 - w_2), so the propagation phase carries
-        only the share (k_1 - k_2) / (k_1 + k_2) of the signal (the kinetic energy for Bragg pulses, 8.8e-6 for the 6.8 GHz Raman transition of Rubidium). The rest is the phase of laser 2
+        only the part of the signal with k_1 - k_2 (the kinetic energy for Bragg pulses, about 1e-5 for a 6.8 GHz Raman transition). The rest is the phase of laser 2
         at its later emission. For single photon pulses it is the other way around: The atom keeps the photon energy until the next pulse, and the signal is in the propagation phase.
-        Without a gravitational wave, c (t_1 - t_2) / 2 equals z - z_mirror up to the precision of the photon search. Without the finite speed of light, the light reaches the atom
+        For k_1 != k_2 (Raman), the atom is excited when laser 1 arrives, after the way via the mirror: A single interferometer also responds with p (k_1 - k_2) B h / 2 per pulse
+        (propagation phase), which cancels in a gradiometer.
+        Without a gravitational wave, c t_1 - B and B - c t_2 equal z - z_mirror up to the precision of the photon search. Without the finite speed of light, the light reaches the atom
         at the emission, and the height is z - z_mirror.
         Note (previous version): The spatial kick phase used the height z - z_mirror without the gravitational wave. Only the temporal kick phase - p (k_1 - k_2) c t_1 saw the wave,
-        s.t. Bragg and Raman interferometers responded with 1e-11 of the signal 2 k_eff h L sin^2(w T / 2) of a gradiometer with the baseline L. """
+        s.t. Bragg and Raman interferometers responded with 1e-11 of the signal 2 k_eff h L sin^2(w T / 2) of a gradiometer with the baseline L.
+        Note (previous version): The height was c (t_1 - t_2) / 2 for both beams. The temporal kick phase then cancelled the response p (k_1 - k_2) B h / 2 of the propagation phase
+        of a single Raman interferometer. """
         if include_FSL_contribution:
+            baseline = upper_laser_height - lower_laser_height
             stretch = Decimal(1) + GW_strain(gw = gw, time = emission_time) / 2
             travel_time_laser_2 = (upper_laser_height - interaction_height) * stretch / c
+            height_seen_by_laser_1 = c * travel_time_laser_1 - baseline
+            height_seen_by_laser_2 = baseline - c * travel_time_laser_2
 
-            return c * (travel_time_laser_1 - travel_time_laser_2) / 2
+            return (k_vector_1 * height_seen_by_laser_1 + k_vector_2 * height_seen_by_laser_2) / (k_vector_1 + k_vector_2)
 
         else:
             return interaction_height - lower_laser_height

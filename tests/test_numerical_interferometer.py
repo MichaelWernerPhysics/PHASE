@@ -1793,42 +1793,62 @@ def test_two_photon_gradiometer_gravitational_wave_response_matches_analytical_f
         assert abs(atom_response / total_response) < 10 ** -9
 
 
-''' Gravitational wave response of a single Bragg MZI (Rb, k_eff = 4 pi / 780 nm, T = 0.5 s, f = 1 Hz, launched with g T from z = 0, upper laser 102 m above the mirror).
+''' Gravitational wave response of a single two-photon MZI (Rb, k_eff = 4 pi / 780 nm, T = 0.5 s, f = 1 Hz, launched with g T from z = 0, upper laser B = 102 m above the mirror).
 To leading order, the strain h sin(w t + pi/2) stretches the height of the atom above the retro-reflection mirror, as the light measures it, by h (z_i - z_mirror) / 2 at the pulse i
 (time t_i, mean height z_i of both arms: the trajectory without recoil plus half the recoil displacement v_rec t_i). With the weights 1, -2, 1 of the pulses this gives the estimate
     k_eff / 2 sum_i c_i (z_i - z_mirror) h sin(w t_i + pi/2).
-Measured deviation: 6e-10 (mirror at z = -1 m) and 4e-11 (mirror at z = -30 m), with and without the Doppler effect; the remaining difference of 3e-9 rad is the kinetic part of the
-propagation phase. The response depends on the position of the mirror, not of the upper laser: It is 19 times larger with the mirror at z = -30 m. '''
+A Raman pulse (resonant pair, k_1 - k_2 = w_0 / c) excites the atom when laser 1 arrives, after the way via the mirror: The whole baseline adds
+    (k_1 - k_2) B / 2 sum_i c_i h sin(w t_i + pi/2)
+to the response (2.9e-3 rad here, in the propagation phase), which cancels in a gradiometer.
+Measured deviation: 6e-10 (mirror at z = -1 m) and 4e-11 (mirror at z = -30 m), for Bragg and Raman, with and without the Doppler effect; the remaining difference of 3e-9 rad is
+the kinetic part of the propagation phase. The response depends on the position of the mirror: It is 19 times larger with the mirror at z = -30 m.
+Note (previous version): The test covered Bragg pulses only (test_single_bragg_mzi_gravitational_wave_response_matches_leading_order_estimate). For Raman pulses, the temporal kick phase
+cancelled the baseline term of the propagation phase. '''
 @pytest.mark.parametrize("include_Doppler_effect", [True, False])
 @pytest.mark.parametrize("mirror_height", [-1, -30])
-def test_single_bragg_mzi_gravitational_wave_response_matches_leading_order_estimate(mirror_height, include_Doppler_effect):
+@pytest.mark.parametrize("pulse_type", ["Bragg", "Raman"])
+def test_single_two_photon_mzi_gravitational_wave_response_matches_leading_order_estimate(pulse_type, mirror_height, include_Doppler_effect):
     T = Decimal("0.5")
     h = 10 ** -7
     f = 1
+    baseline = Decimal(102)
     initial_velocity = DEFAULT_G * T
     recoil_velocity = Decimal(scp.hbar) * k_raman / (87 * Decimal(scp.m_p))
+    clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
+
+    if pulse_type == "Raman":
+        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+
+    else:
+        k_vector = [k_raman / 2, k_raman / 2]
+
     settings: dict[str, Any] = dict(
         interferometer = mzi(
             T = T,
             interaction_type = "Two_Photon",
-            k_vector = [k_raman / 2, k_raman / 2],
+            clock = pulse_type == "Raman",
+            k_vector = k_vector,
             lower_laser_height = mirror_height,
-            baseline = 102
+            baseline = baseline
         ),
         initial_velocity = initial_velocity,
         include_FSL_contribution = True,
-        include_Doppler_effect = include_Doppler_effect
+        include_Doppler_effect = include_Doppler_effect,
+        include_internal_state_changes = pulse_type == "Raman"
     )
     response = total_phase(gw = GravWave(frequency = f, strain = h), **settings) - total_phase(**settings)
 
     weights = [1, -2, 1]
-    estimate = Decimal(0)
+    height_estimate = Decimal(0)
+    baseline_estimate = Decimal(0)
     for i in range(3):
         t = i * T
         z = initial_velocity * t - DEFAULT_G * t ** 2 / 2 + recoil_velocity * t / 2
-        estimate += weights[i] * (z - mirror_height) * Decimal(h) * Decimal(np.sin(2 * np.pi * f * float(t) + np.pi / 2))
+        strain = Decimal(h) * Decimal(np.sin(2 * np.pi * f * float(t) + np.pi / 2))
+        height_estimate += weights[i] * (z - mirror_height) * strain
+        baseline_estimate += weights[i] * baseline * strain
 
-    estimate = k_raman * estimate / 2
+    estimate = k_raman * height_estimate / 2 + (k_vector[0] - k_vector[1]) * baseline_estimate / 2
 
     assert relative_deviation(value = response, reference = estimate) < 10 ** -8
 
