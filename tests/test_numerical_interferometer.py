@@ -683,7 +683,7 @@ phase of each untuned laser at its own emission (see "One laser frequency per pu
 042003 (2008), doi:10.1103/PhysRevD.78.042003. include_Doppler_effect therefore changes no part of the phase of a Bragg or Raman MZI, with and without the finite speed of light
 (measured: exactly zero). The mirror is at -30 m, s.t. the height above the mirror, which the previous version multiplied with the tuned wave numbers, is large.
 Note (previous version): The laser phase was the one of tuned lasers. With the Doppler effect, the Bragg MZI differed by 7.5e-8 rad (v0 = 0) and 5.2e-7 rad (v0 = g T), with and without
-the finite speed of light, and the resonant Raman MZI by 1.4e-4 rad (v0 = 0) and 4.6e-7 rad (v0 = g T) with it. '''
+the finite speed of light, and the resonant Raman MZI by 1.4e-4 rad (v0 = 0) and 4.4e-7 rad (v0 = g T) with it. '''
 @pytest.mark.parametrize("include_FSL", [False, True])
 @pytest.mark.parametrize("initial_velocity", [Decimal(0), DEFAULT_G])
 @pytest.mark.parametrize("pulse_type", ["Bragg", "Raman"])
