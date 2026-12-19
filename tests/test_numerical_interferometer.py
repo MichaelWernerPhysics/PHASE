@@ -1723,6 +1723,116 @@ def test_single_clock_mzi_gravitational_wave_response_matches_leading_order_esti
     assert relative_deviation(value = response, reference = estimate) < 10 ** -8
 
 
+''' Gravitational wave response of a two-photon gradiometer: Rb MZI (k_eff = 4 pi / 780 nm, T = 0.5 s, launched with g T), both ensembles separated by L = 69.3274 m, mirror at z = -1 m,
+upper laser at z = 101 m. The strain h sin(w t + pi/2) with f = 1 Hz gives the full response on resonance, 2 k_eff h L, as for single photon pulses
+(test_gradiometer_gravitational_wave_response_matches_analytical_formula); the response has the opposite sign of the momentum transfer.
+The sum of the propagation, separation and kick phase agrees with it to 1e-11, with 100 and with 1000 time steps. Unlike for single photon pulses, the signal is in the kick phase:
+The atom gives the photon energy back to laser 2 at once and keeps only hbar (w_1 - w_2), while laser 2 is emitted later than laser 1 by 2 (z - z_mirror) (1 + h / 2) / c
+(see two_photon_height_above_mirror in numerical_interferometer.py).
+- Bragg: The propagation and the separation phase cancel up to the kinetic energy, 2e-11 of the response.
+- Raman (resonant pair, k_1 - k_2 = w_0 / c): The propagation phase carries the share (k_1 - k_2) / (k_1 + k_2) = 8.8e-6 of the response (internal energy of the excited state),
+  measured to 2e-6 (the kinetic part of Bragg).
+Note (previous version): The spatial kick phase used the height above the mirror without the wave. Both gradiometers responded with 1e-11 of 2 k_eff h L. '''
+@pytest.mark.parametrize("pulse_type", ["Bragg", "Raman"])
+def test_two_photon_gradiometer_gravitational_wave_response_matches_analytical_formula(pulse_type):
+    T = Decimal("0.5")
+    L = Decimal("69.3274")
+    h = 10 ** -15
+    f = 1
+    clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
+
+    if pulse_type == "Raman":
+        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+        internal_state_share = (k_vector[0] - k_vector[1]) / k_raman
+
+    else:
+        k_vector = [k_raman / 2, k_raman / 2]
+        internal_state_share = Decimal(0)
+
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(
+            T = T,
+            interaction_type = "Two_Photon",
+            clock = pulse_type == "Raman",
+            k_vector = k_vector,
+            lower_laser_height = -1,
+            baseline = 102
+        ),
+        height_delta = L,
+        init_height = Decimal(0),
+        init_velocity = DEFAULT_G * T,
+        include_FSL_contribution = True,
+        include_Doppler_effect = True,
+        include_internal_state_changes = pulse_type == "Raman",
+        time_discretization = 100,
+    )
+
+    response = dict[str, Decimal]()
+    for phase_output in ("Propagation", "Separation", "Kick"):
+        phase_with_gw = numerical_same_interferometer_height_difference(
+            gw = GravWave(frequency = f, strain = h),
+            phase_output = phase_output,
+            **settings
+        )
+        phase_without_gw = numerical_same_interferometer_height_difference(
+            phase_output = phase_output,
+            **settings
+        )
+        response[phase_output] = phase_with_gw - phase_without_gw
+
+    total_response = response["Propagation"] + response["Separation"] + response["Kick"]
+    atom_response = response["Propagation"] + response["Separation"]
+    analytical_response = - 2 * k_raman * Decimal(h) * L
+
+    assert relative_deviation(value = total_response, reference = analytical_response) < 10 ** -10
+
+    if pulse_type == "Raman":
+        assert relative_deviation(value = atom_response, reference = internal_state_share * total_response) < 10 ** -5
+
+    else:
+        assert abs(atom_response / total_response) < 10 ** -9
+
+
+''' Gravitational wave response of a single Bragg MZI (Rb, k_eff = 4 pi / 780 nm, T = 0.5 s, f = 1 Hz, launched with g T from z = 0, upper laser 102 m above the mirror).
+To leading order, the strain h sin(w t + pi/2) stretches the height of the atom above the retro-reflection mirror, as the light measures it, by h (z_i - z_mirror) / 2 at the pulse i
+(time t_i, mean height z_i of both arms: the trajectory without recoil plus half the recoil displacement v_rec t_i). With the weights 1, -2, 1 of the pulses this gives the estimate
+    k_eff / 2 sum_i c_i (z_i - z_mirror) h sin(w t_i + pi/2).
+Measured deviation: 6e-10 (mirror at z = -1 m) and 4e-11 (mirror at z = -30 m), with and without the Doppler effect; the remaining difference of 3e-9 rad is the kinetic part of the
+propagation phase. The response depends on the position of the mirror, not of the upper laser: It is 19 times larger with the mirror at z = -30 m. '''
+@pytest.mark.parametrize("include_Doppler_effect", [True, False])
+@pytest.mark.parametrize("mirror_height", [-1, -30])
+def test_single_bragg_mzi_gravitational_wave_response_matches_leading_order_estimate(mirror_height, include_Doppler_effect):
+    T = Decimal("0.5")
+    h = 10 ** -7
+    f = 1
+    initial_velocity = DEFAULT_G * T
+    recoil_velocity = Decimal(scp.hbar) * k_raman / (87 * Decimal(scp.m_p))
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(
+            T = T,
+            interaction_type = "Two_Photon",
+            k_vector = [k_raman / 2, k_raman / 2],
+            lower_laser_height = mirror_height,
+            baseline = 102
+        ),
+        initial_velocity = initial_velocity,
+        include_FSL_contribution = True,
+        include_Doppler_effect = include_Doppler_effect
+    )
+    response = total_phase(gw = GravWave(frequency = f, strain = h), **settings) - total_phase(**settings)
+
+    weights = [1, -2, 1]
+    estimate = Decimal(0)
+    for i in range(3):
+        t = i * T
+        z = initial_velocity * t - DEFAULT_G * t ** 2 / 2 + recoil_velocity * t / 2
+        estimate += weights[i] * (z - mirror_height) * Decimal(h) * Decimal(np.sin(2 * np.pi * f * float(t) + np.pi / 2))
+
+    estimate = k_raman * estimate / 2
+
+    assert relative_deviation(value = response, reference = estimate) < 10 ** -8
+
+
 ''' The GGN phases are drawn from the seed of the GGN_Noise_Model, so the same seed has to give the same noise realization. '''
 @pytest.mark.slow
 @pytest.mark.parametrize("model, noise_type", [("seismic", "NLNM"), ("atmospheric", "low")])

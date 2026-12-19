@@ -937,7 +937,8 @@ def numerical_phases(
     random_phases_mirror_jitter: list | None = None,
     # Additional global acceleration in m/s^2, e.g. the tides of the Sun and the Moon (see earth_moon_gravity_model). Positive values increase g. It enters the trajectories and the potential.
     add_gravity: Decimal | float | int | None = None,
-    # Gravitational wave (GravWave object). It stretches the heights of the lasers and of the atoms as seen by the light, i.e. the light travel times.
+    # Gravitational wave (GravWave object). It stretches the heights of the lasers and of the atoms as seen by the light, i.e. the light travel times. Only with the finite speed of light.
+    # Single photon pulses carry its signal in the propagation phase (time in the excited state), two-photon pulses in the kick phase (delay of laser 2, see two_photon_height_above_mirror).
     gw: GravWave = zeroGW,
     # Gravitational acceleration in m/s^2 and vertical gravity gradient in 1/s^2 (the latter only for the model "constant gradient"). Default: standard gravity and the free-air gradient.
     g: Decimal | float | int = DEFAULT_G,
@@ -1427,6 +1428,34 @@ def numerical_phases(
         With k measured from the origin z = 0 instead, the phase would depend on the choice of the origin as soon as k changes from pulse to pulse (Doppler tuning). """
         return upper_laser_height if direction_sign(pulse = pulse) == -1 else lower_laser_height
 
+    def two_photon_height_above_mirror(
+        travel_time_laser_1: Decimal,  # Photon travel time of laser 1 from the emission via the mirror to the interaction. Not used without the finite speed of light.
+        interaction_height: Decimal,  # Height of the atom at the interaction.
+        emission_time: Decimal,  # Emission time of the pulse (laser 1).
+    ) -> Decimal:
+
+        """ Height of the atom above the retro-reflection mirror as the light of a two-photon pulse measures it, i.e. the height z - z_mirror of its spatial kick phase p k (z - z_mirror).
+        Both beams have to meet at the atom: Laser 1 takes the long way via the mirror (travel time t_1), laser 2 the direct way from the upper laser (travel time t_2).
+        Laser 2 is therefore emitted later than laser 1 by the delay t_1 - t_2 = 2 (z - z_mirror) / c, during which its phase evolves with w_2 (see emission_time_of_laser_2).
+        This delay is where the spatial kick phase comes from: k_2 c (t_1 - t_2) = 2 k_2 (z - z_mirror). Hence the height is c (t_1 - t_2) / 2.
+        A gravitational wave stretches all heights as seen by the light, so both travel times and the delay grow by (1 + h / 2): t_1 is the travel time of the photon search
+        (with the stretched heights), and t_2 = (z_upper - z) (1 + h(t_emission) / 2) / c with the strain at the emission of the pulse, as for the stretched heights of the photon search.
+        This is the gravitational wave signal of two-photon pulses: The atom gives the photon energy back at once and keeps only hbar (w_1 - w_2), so the propagation phase carries
+        only the share (k_1 - k_2) / (k_1 + k_2) of the signal (the kinetic energy for Bragg pulses, 8.8e-6 for the 6.8 GHz Raman transition of Rubidium). The rest is the phase of laser 2
+        at its later emission. For single photon pulses it is the other way around: The atom keeps the photon energy until the next pulse, and the signal is in the propagation phase.
+        Without a gravitational wave, c (t_1 - t_2) / 2 equals z - z_mirror up to the precision of the photon search. Without the finite speed of light, the light reaches the atom
+        at the emission, and the height is z - z_mirror.
+        Note (previous version): The spatial kick phase used the height z - z_mirror without the gravitational wave. Only the temporal kick phase - p (k_1 - k_2) c t_1 saw the wave,
+        s.t. Bragg and Raman interferometers responded with 1e-11 of the signal 2 k_eff h L sin^2(w T / 2) of a gradiometer with the baseline L. """
+        if include_FSL_contribution:
+            stretch = Decimal(1) + GW_strain(gw = gw, time = emission_time) / 2
+            travel_time_laser_2 = (upper_laser_height - interaction_height) * stretch / c
+
+            return c * (travel_time_laser_1 - travel_time_laser_2) / 2
+
+        else:
+            return interaction_height - lower_laser_height
+
     def photon_wave_number(pulse: int) -> Decimal:
 
         """ Wave number k_i = w_i / c of the light of single photon pulse i. Its frequency w_i = k c (1 + s v_i / c) is tuned to the reference velocity v_i of the pulse (doppler_shift_pulse),
@@ -1841,14 +1870,22 @@ def numerical_phases(
             ).normalize()
         )
 
-        """ The first laser pulse will imprint the spatial phase p k (z - z_reference) on the atoms, with the height measured from the laser, see laser_reference_height. """
+        """ The first laser pulse will imprint the spatial phase p k (z - z_mirror) on the atoms, with the height above the mirror as the light measures it
+        (see two_photon_height_above_mirror). Both arms start at the same height, so they share it.
+        Note (previous version): The height was first_interaction_height - laser_reference_height(pulse = 0), which a gravitational wave did not change. """
+        first_height_above_mirror = two_photon_height_above_mirror(
+            travel_time_laser_1 = relative_time_counter,
+            interaction_height = first_interaction_height,
+            emission_time = first_emission_time
+        )
+
         upper_spatial_kick_phase_list.append(
-            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            first_height_above_mirror.normalize()
             * first_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
             / hbar_over_m
         )
         lower_spatial_kick_phase_list.append(
-            (first_interaction_height - laser_reference_height(pulse = 0)).normalize()
+            first_height_above_mirror.normalize()
             * first_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
             / hbar_over_m
         )
@@ -2593,14 +2630,27 @@ def numerical_phases(
                 ).normalize()
             )
 
-            """ This laser pulse imprints the spatial phase p k (z - z_reference) on the atoms, with the interaction height of each arm measured from the laser (see laser_reference_height). """
+            """ This laser pulse imprints the spatial phase p k (z - z_mirror) on the atoms, with the height of each arm above the mirror as the light measures it
+            (see two_photon_height_above_mirror, as in the first beam splitter). Each arm has its own travel time of laser 1 (its relative time counter).
+            Note (previous version): The heights were next_interaction_height_upper / lower - laser_reference_height(pulse = index + 1), which a gravitational wave did not change. """
+            next_height_above_mirror_upper = two_photon_height_above_mirror(
+                travel_time_laser_1 = relative_time_counter_upper_path,
+                interaction_height = next_interaction_height_upper,
+                emission_time = emission_time_upper
+            )
+            next_height_above_mirror_lower = two_photon_height_above_mirror(
+                travel_time_laser_1 = relative_time_counter_lower_path,
+                interaction_height = next_interaction_height_lower,
+                emission_time = emission_time_lower
+            )
+
             upper_spatial_kick_phase_list.append(
-                (next_interaction_height_upper - laser_reference_height(pulse = index + 1)).normalize()
+                next_height_above_mirror_upper.normalize()
                 * next_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
                 / hbar_over_m
             )
             lower_spatial_kick_phase_list.append(
-                (next_interaction_height_lower - laser_reference_height(pulse = index + 1)).normalize()
+                next_height_above_mirror_lower.normalize()
                 * next_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
                 / hbar_over_m
             )
@@ -3369,15 +3419,27 @@ def numerical_phases(
             ).normalize()
         )
 
-        """ The last laser pulse imprints the spatial phase p k (z - z_reference) on the atoms, with the interaction height of each arm measured from the laser
-        (see laser_reference_height; pulse = len(interaction_type) - 1 is the last pulse, as pulse = -1 above). """
+        """ The last laser pulse imprints the spatial phase p k (z - z_mirror) on the atoms, with the height of each arm above the mirror as the light measures it
+        (see two_photon_height_above_mirror, as for the middle pulses).
+        Note (previous version): The heights were last_interaction_height_upper / lower - laser_reference_height(pulse = len(interaction_type) - 1), which a gravitational wave did not change. """
+        last_height_above_mirror_upper = two_photon_height_above_mirror(
+            travel_time_laser_1 = relative_time_counter_upper_path,
+            interaction_height = last_interaction_height_upper,
+            emission_time = emission_time_upper
+        )
+        last_height_above_mirror_lower = two_photon_height_above_mirror(
+            travel_time_laser_1 = relative_time_counter_lower_path,
+            interaction_height = last_interaction_height_lower,
+            emission_time = emission_time_lower
+        )
+
         upper_spatial_kick_phase_list.append(
-            (last_interaction_height_upper - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            last_height_above_mirror_upper.normalize()
             * last_spatial_kick_phase_laser_contribution_Doppler_corrected_upper.normalize()
             / hbar_over_m
         )
         lower_spatial_kick_phase_list.append(
-            (last_interaction_height_lower - laser_reference_height(pulse = len(interaction_type) - 1)).normalize()
+            last_height_above_mirror_lower.normalize()
             * last_spatial_kick_phase_laser_contribution_Doppler_corrected_lower.normalize()
             / hbar_over_m
         )
