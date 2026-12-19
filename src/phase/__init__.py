@@ -4,7 +4,7 @@ The main entry point is numerical_phases, which propagates both arms of an inter
 separation and laser (kick) phase. The interferometer geometry is described by the Interferometer class with one LightPulse per laser pulse, see geometries for ready-made examples. """
 
 # Single source of the version: pyproject.toml reads it from here, CITATION.cff has to match (see tests/test_package.py).
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from phase.classes import (
     GGN_Noise_Model as GGN_Noise_Model,
