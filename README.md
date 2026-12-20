@@ -51,10 +51,10 @@ from decimal import Decimal
 import scipy.constants as scp
 from phase import mach_zehnder, numerical_phases, DEFAULT_G
 
-k_eff = Decimal(4 * scp.pi / 780e-9)            # Rb-87 Raman transition: k_eff = 2 x 2 pi / 780 nm
+k_eff = Decimal(4 * scp.pi / 780e-9)            # Rb-87, two photons at 780 nm: k_eff = 2 x 2 pi / 780 nm
 T = Decimal(1)                                  # Time between the pulses in s
 
-# Beam splitter - mirror - beam splitter. Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2.
+# Three Bragg pulses: beam splitter - mirror - beam splitter. Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2.
 mzi = mach_zehnder(T = T, k_vector = [k_eff / 2, k_eff / 2])
 
 phases = numerical_phases(

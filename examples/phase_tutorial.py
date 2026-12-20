@@ -44,9 +44,9 @@ import matplotlib.pyplot as plt
 c = Decimal(scp.speed_of_light)
 hbar = Decimal(scp.hbar)
 m_Rb = 87 * Decimal(scp.proton_mass)                    # Mass of Rubidium-87 in kg
-k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))        # Two-photon Raman transition of Rb-87: k_eff = 2 x 2 pi / 780 nm
+k_Rb = Decimal(4 * scp.pi / (780 * 10 ** -9))           # Two-photon transition of Rb-87 at 780 nm: k_eff = 2 x 2 pi / 780 nm
 k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))           # Single photon clock transition of Sr-87 at 698 nm
-raman_beams = [k_raman / 2, k_raman / 2]                # Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2
+bragg_beams = [k_Rb / 2, k_Rb / 2]                      # Two-photon pulses need the k-vectors of both beams, k_eff = k_1 + k_2
 
 g = DEFAULT_G                                           # Standard gravity, 9.80665 m/s^2
 Gamma = DEFAULT_GRAVITY_GRADIENT                        # Free-air gradient, 3.086e-6 1/s^2
@@ -76,19 +76,19 @@ def section(title: str) -> None:
 # %% 1. The Mach-Zehnder gravimeter: phase = -k_eff g T^2
 
 section("1. Mach-Zehnder gravimeter")
-""" Three Raman pulses (beam splitter - mirror - beam splitter) at t = 0, T and 2T. The atoms are launched upwards from z = 0 with 10 m/s.
+""" Three Bragg pulses, i.e. two-photon pulses that keep the internal state (beam splitter - mirror - beam splitter), at t = 0, T and 2T. The atoms are launched upwards from z = 0 with 10 m/s.
 In a homogeneous field, propagation and separation phase vanish and the laser phase carries the full signal - k_eff g T^2. """
 
 T = Decimal(1)
-mzi = mach_zehnder(T = T, k_vector = raman_beams)  # Two-photon MZI with one photon momentum per pulse
+mzi = mach_zehnder(T = T, k_vector = bragg_beams)  # Two-photon MZI with one photon momentum per pulse
 phases = numerical_phases(interferometer = mzi, initial_height = 0, initial_velocity = 10, **no_fsl)
 
 print(f"propagation phase {float(phases[0]): .3e} rad, separation phase {float(phases[1]): .3e} rad, kick phase {float(phases[2]): .6e} rad")
-compare("Raman MZI, T = 1 s", total(phases), - k_raman * g * T ** 2)
+compare("Bragg MZI, T = 1 s", total(phases), - k_Rb * g * T ** 2)
 
 """ The phase scales with T^2: A gravimeter with T = 0.1 s has a 100 times smaller phase. """
 T_short = Decimal("0.1")
-compare("Raman MZI, T = 0.1 s", total(numerical_phases(interferometer = mach_zehnder(T = T_short, k_vector = raman_beams), initial_height = 0, initial_velocity = 10, **no_fsl)), - k_raman * g * T_short ** 2)
+compare("Bragg MZI, T = 0.1 s", total(numerical_phases(interferometer = mach_zehnder(T = T_short, k_vector = bragg_beams), initial_height = 0, initial_velocity = 10, **no_fsl)), - k_Rb * g * T_short ** 2)
 
 
 # %% 1b. The two arms of the interferometer
@@ -121,34 +121,34 @@ gradient: dict[str, Any] = dict(gravity_model = "constant gradient")
 for z0, v0 in ((0, 10), (2, 12)):
     homogeneous = total(numerical_phases(interferometer = mzi, initial_height = z0, initial_velocity = v0, **no_fsl))
     with_gradient = total(numerical_phases(interferometer = mzi, initial_height = z0, initial_velocity = v0, **no_fsl, **gradient))
-    compare(f"gradient term, z0 = {z0} m, v0 = {v0} m/s", with_gradient - homogeneous, k_raman * Gamma * T ** 2 * (z0 + (v0 + hbar * k_raman / m_Rb / 2) * T - Decimal(7) / 12 * g * T ** 2))
+    compare(f"gradient term, z0 = {z0} m, v0 = {v0} m/s", with_gradient - homogeneous, k_Rb * Gamma * T ** 2 * (z0 + (v0 + hbar * k_Rb / m_Rb / 2) * T - Decimal(7) / 12 * g * T ** 2))
 
 """ Recoil in the gradient: The kicked arm is on average v_rec T / 2 higher, which adds hbar (n k)^2 Gamma T^3 / (2 m). It is the only term that depends on the mass of the atom
 (equivalence principle): We compare Rb-87 with a practically infinitely heavy atom. """
 T_lmt, n = Decimal("0.2"), 5
-light = total(numerical_phases(interferometer = mach_zehnder(T = T_lmt, k_vector = raman_beams, n = n), initial_height = 0, initial_velocity = 2, **no_fsl, **gradient))
-heavy = total(numerical_phases(interferometer = mach_zehnder(T = T_lmt, k_vector = raman_beams, n = n, nucleon_number = 87 * 10 ** 6), initial_height = 0, initial_velocity = 2, **no_fsl, **gradient))
-compare("recoil term, n = 5, T = 0.2 s", light - heavy, hbar * (n * k_raman) ** 2 * Gamma * T_lmt ** 3 / (2 * m_Rb))
+light = total(numerical_phases(interferometer = mach_zehnder(T = T_lmt, k_vector = bragg_beams, n = n), initial_height = 0, initial_velocity = 2, **no_fsl, **gradient))
+heavy = total(numerical_phases(interferometer = mach_zehnder(T = T_lmt, k_vector = bragg_beams, n = n, nucleon_number = 87 * 10 ** 6), initial_height = 0, initial_velocity = 2, **no_fsl, **gradient))
+compare("recoil term, n = 5, T = 0.2 s", light - heavy, hbar * (n * k_Rb) ** 2 * Gamma * T_lmt ** 3 / (2 * m_Rb))
 
 
 # %% 3. Finite speed of light
 
 section("3. Finite speed of light")
-""" The light pulses need time to reach the atoms. For the Raman MZI, the pulse arrives with the beam reflected at the lower mirror, and the MZI measures
+""" The light pulses need time to reach the atoms. For the Bragg MZI, the pulse arrives with the beam reflected at the lower mirror, and the MZI measures
 g (1 - 3 (g T - v) / c) instead of g. The correction is independent of k_eff and of the mirror positions. Here the atoms are dropped (v0 = 0) from z = 0 with the lower mirror at -25 m.
 v is the mean velocity of both arms after the first beam splitter, v = v0 + v_rec / 2 with the recoil velocity v_rec = hbar k_eff / m.
 
 The FSL correction is a small effect (1e-7 of the total phase). PHASE resolves it to ~1e-7 (the order of the neglected terms of the formula), independent of the number of time steps:
 The propagation phase integrates the Lagrangian along each time step. """
 
-drop_mzi = mach_zehnder(T = T, k_vector = raman_beams, lower_laser_height = -25, baseline = 26)  # Upper laser at -25 m + 26 m = 1 m
+drop_mzi = mach_zehnder(T = T, k_vector = bragg_beams, lower_laser_height = -25, baseline = 26)  # Upper laser at -25 m + 26 m = 1 m
 drop: dict[str, Any] = dict(interferometer = drop_mzi, initial_height = 0, initial_velocity = 0)
 fsl_correction: dict[int, Decimal] = {}
 for steps in (1000, 2000):
     fsl_correction[steps] = total(numerical_phases(time_discretization = steps, **drop, **fsl)) - total(numerical_phases(time_discretization = steps, **drop, **no_fsl))
 
-v_rec = hbar * k_raman / m_Rb
-expected_correction = 3 * k_raman * g * T ** 2 * (g * T - (0 + v_rec / 2)) / c
+v_rec = hbar * k_Rb / m_Rb
+expected_correction = 3 * k_Rb * g * T ** 2 * (g * T - (0 + v_rec / 2)) / c
 compare("FSL correction, 1000 steps", fsl_correction[1000], expected_correction)
 compare("FSL correction, 2000 steps", fsl_correction[2000], expected_correction)
 
@@ -189,7 +189,7 @@ g cancels in the difference: The gradiometer gives the same result for a differe
 delta_z = Decimal(5)
 gradiometer: dict[str, Any] = dict(interferometer = mzi, height_delta = delta_z, init_height = Decimal(0), init_velocity = Decimal(10), **no_fsl, **gradient)
 differential = numerical_same_interferometer_height_difference(**gradiometer)
-compare("gradiometer, delta_z = 5 m", differential, - k_raman * Gamma * T ** 2 * delta_z)
+compare("gradiometer, delta_z = 5 m", differential, - k_Rb * Gamma * T ** 2 * delta_z)
 
 other_g = numerical_same_interferometer_height_difference(g = Decimal("9.81"), **gradiometer)
 print(f"Same gradiometer with g = 9.81 m/s^2: the differential phase changes by {float(other_g / differential - 1):.1e} (relative)")
@@ -255,7 +255,7 @@ print(f"Tidal acceleration in Hannover on 2026-03-20: {tides.min():.3e} to {tide
 
 largest_tide = Decimal(float(tides.max()))
 tidal_phase = total(numerical_phases(interferometer = mzi, initial_height = 0, initial_velocity = 10, add_gravity = largest_tide, **no_fsl)) - total(phases)
-compare("phase shift of the largest tide", tidal_phase, - k_raman * largest_tide * T ** 2)
+compare("phase shift of the largest tide", tidal_phase, - k_Rb * largest_tide * T ** 2)
 
 
 # %% 11. Gravity gradient noise

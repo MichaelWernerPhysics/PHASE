@@ -21,7 +21,7 @@ OUTPUT_DIRECTORY = Path(__file__).resolve().parent / "images"
 BLUE, BLUE_DARK_MODE, GOLD = "#33609a", "#6a9ee8", "#e8a813"   # Logo colors, the gold slightly darker for contrast on white
 RED, RED_DARK_MODE = "#d1242f", "#ff7b72"                       # Laser pulses
 
-# The Mach-Zehnder gravimeter of the README quickstart: Rb-87 Raman pulses, T = 1 s, launched upwards from z = 0 m with 10 m/s
+# The Mach-Zehnder gravimeter of the README quickstart: Rb-87 Bragg pulses, T = 1 s, launched upwards from z = 0 m with 10 m/s
 k_eff = Decimal(4 * scp.pi / 780e-9)
 T = Decimal(1)
 mzi = mach_zehnder(T = T, k_vector = [k_eff / 2, k_eff / 2])

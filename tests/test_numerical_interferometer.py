@@ -44,7 +44,7 @@ pytestmark = pytest.mark.usefixtures("phase_precision")
 c = Decimal(scp.speed_of_light)
 with localcontext(prec = precision):
     k_clock = Decimal(2 * scp.pi * 6.8 * 10 ** 9) / c    # Single photon k-vector used in the old tests [1/m]
-k_raman = Decimal(4 * scp.pi / (780 * 10 ** -9))         # Two-photon Raman k_eff of Rubidium [1/m]
+k_Rb = Decimal(4 * scp.pi / (780 * 10 ** -9))            # Two-photon k_eff of Rubidium at 780 nm, for Bragg and Raman pulses [1/m]
 k_Sr = Decimal(2 * scp.pi / (698 * 10 ** -9))            # Single photon k-vector of the Sr clock transition (698 nm) [1/m]
 
 
@@ -642,23 +642,23 @@ def test_single_photon_lmt_with_an_even_n_measures_g_without_fsl(n, direction, i
 
 
 def test_two_photon_mzi_measures_g():
-    phase = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]))
+    phase = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]))
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = 1, k = k_raman, T = 1), reference = DEFAULT_G) < 1e-12
+    assert relative_deviation(value = g_estimate(phase = phase, n = 1, k = k_Rb, T = 1), reference = DEFAULT_G) < 1e-12
 
 
 ''' In the two-photon MZI, the pulse reaches the atom with the beam reflected at the lower mirror, i.e. coming from below. Contrary to the single photon clock MZI above, the laser phase k_eff z of the two
 counter-propagating beams does not cancel along the light ray and carries the signal. The photon travel times then shift the pulses in time and the MZI measures g (1 - 3 (g T - v) / c),
 with the mean velocity v = v0 + v_rec / 2 of both arms after the first beam splitter (v_rec = n hbar k / m for n photon momenta).
 The correction is independent of k. A tiny k (no recoil, no arm separation) checks that both arms are timed equally and no k-independent phase remains.
-k_raman with n = 100 (v_rec = 1.17 m/s) checks the recoil term, which is 6e-9 of g there (6e-11 for n = 1).
+k_Rb with n = 100 (v_rec = 1.17 m/s) checks the recoil term, which is 6e-9 of g there (6e-11 for n = 1).
 LMT: With the finite speed of light, each beam splitter with n > 1 photon momenta is split into n first-order Bragg pulses, emitted one duration delta = 1 us apart (split_lmt_pulses).
 The upper arm gets + 1 at j delta and - 1 at T + j delta, the lower arm + 1 at T + j delta and - 1 at 2 T + j delta (j = 0, ..., n - 1). Without the finite speed of light,
 this sequence gives - n k g T^2 for any delta in a homogeneous field (the kicks of both arms are shifted copies of each other). To first order in 1 / c, delaying a kick of c_kick photon momenta
 on the arm s (+1 upper, -1 lower) by dt changes the phase by s c_kick k v dt, where v is the mean velocity of the arm before and after the kick (the derivative of the action with respect to the kick time).
 With the delay (z_upper_laser - 2 z_mirror + z) / c, the sum over all kicks gives the additional term - (n - 1) delta (3 g T + (n + 1) v_1) / (2 T c) with v_1 = v_rec / n, i.e. the recoil
 velocity of one photon momentum. Mostly, the split pulses happen (n - 1) delta / 2 later on average, when the atoms are slower by g (n - 1) delta / 2. For n = 100 and T = 0.1 s, the term is -5e-12 of g. '''
-@pytest.mark.parametrize("k", [Decimal("1e-3"), k_clock, k_raman])
+@pytest.mark.parametrize("k", [Decimal("1e-3"), k_clock, k_Rb])
 @pytest.mark.parametrize("n", [1, 100])
 @pytest.mark.parametrize("T, initial_velocity", [
     (Decimal("0.1"), Decimal(10)),
@@ -690,10 +690,10 @@ the finite speed of light, and the resonant Raman MZI by 1.4e-4 rad (v0 = 0) and
 def test_two_photon_laser_phase_does_not_see_the_doppler_tuning(pulse_type, initial_velocity, include_FSL):
     if pulse_type == "Raman":
         clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
-        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+        k_vector = [k_Rb / 2 + clock_frequency / (2 * c), k_Rb / 2 - clock_frequency / (2 * c)]
 
     else:
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
 
     settings: dict[str, Any] = dict(
         interferometer = mzi(
@@ -743,7 +743,7 @@ def test_raman_mzi_differs_from_bragg_mzi_by_the_internal_energy_terms(T, initia
             T = T,
             interaction_type = "Two_Photon",
             clock = True,
-            k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)],
+            k_vector = [k_Rb / 2 + clock_frequency / (2 * c), k_Rb / 2 - clock_frequency / (2 * c)],
             lower_laser_height = -30,
             baseline = 60
         ),
@@ -754,7 +754,7 @@ def test_raman_mzi_differs_from_bragg_mzi_by_the_internal_energy_terms(T, initia
         interferometer = mzi(
             T = T,
             interaction_type = "Two_Photon",
-            k_vector = [k_raman / 2, k_raman / 2],
+            k_vector = [k_Rb / 2, k_Rb / 2],
             lower_laser_height = -30,
             baseline = 60
         ),
@@ -763,7 +763,7 @@ def test_raman_mzi_differs_from_bragg_mzi_by_the_internal_energy_terms(T, initia
 
     row_13 = - 2 * clock_frequency * DEFAULT_G ** 2 * T ** 3 / c ** 2
     row_14 = 2 * clock_frequency * DEFAULT_G * initial_velocity * T ** 2 / c ** 2
-    row_26 = hbar_over_m * k_raman * clock_frequency * DEFAULT_G * T ** 2 / c ** 2
+    row_26 = hbar_over_m * k_Rb * clock_frequency * DEFAULT_G * T ** 2 / c ** 2
     remainder = raman_phase - bragg_phase - (row_13 + row_14 + row_26)
 
     assert abs(row_26) > Decimal(10) ** -8
@@ -782,7 +782,7 @@ which the propagation phase contained with include_internal_state_changes and wh
 @pytest.mark.parametrize("interferometer", [
     mzi(T = 1, n = 1, interaction_type = "Single_Photon", clock = True),
     mirrored_clock_mzi(T = 1),
-    mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]),
+    mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]),
 ])
 @pytest.mark.parametrize("detection_time", [Decimal("0.01"), Decimal("0.1")])
 def test_phase_does_not_depend_on_detection_time(interferometer: Interferometer, detection_time: Decimal) -> None:
@@ -796,7 +796,7 @@ This also holds for detection times shorter than one time window (T / 1000), whi
 photon travel time, which gave a negative last step before. '''
 @pytest.mark.parametrize("detection_time", [Decimal(0), Decimal("1e-4"), Decimal("0.001") + Decimal("1e-8"), Decimal("0.05")])
 def test_detection_time_is_counted_from_the_later_arm(detection_time: Decimal) -> None:
-    settings: dict[str, Any] = dict(interferometer = mzi(1, 1, "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]), initial_height = 0, initial_velocity = 10)
+    settings: dict[str, Any] = dict(interferometer = mzi(1, 1, "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]), initial_height = 0, initial_velocity = 10)
     reference = numerical_phases(**settings)
     phases = numerical_phases(detection_time = detection_time, **settings)
 
@@ -825,7 +825,7 @@ def test_detection_time_with_unequal_pulse_separations(detection_time: Decimal) 
         pulses = light_pulses(
             number = 3,
             type = "Bragg",
-            k_vector = [k_raman / 2, k_raman / 2]
+            k_vector = [k_Rb / 2, k_Rb / 2]
         )
     )
     settings: dict[str, Any] = dict(interferometer = interferometer)
@@ -849,7 +849,7 @@ def test_butterfly_phase_vanishes_in_homogeneous_field(time_discretization: int)
         pulses = light_pulses(
             number = 4,
             type = "Bragg",
-            k_vector = [k_raman / 2, k_raman / 2]
+            k_vector = [k_Rb / 2, k_Rb / 2]
         )
     )
     # Launched with 2 g T, the atoms rise to 4.9 m and return to z = 0 at 4T.
@@ -873,11 +873,11 @@ def test_butterfly_measures_the_light_travel_time() -> None:
         pulses = light_pulses(
             number = 4,
             type = "Bragg",
-            k_vector = [k_raman / 2, k_raman / 2]
+            k_vector = [k_Rb / 2, k_Rb / 2]
         )
     )
     phase = total_phase(interferometer = butterfly, initial_velocity = 2 * DEFAULT_G * T, include_FSL_contribution = True)
-    expected = -6 * k_raman * DEFAULT_G ** 2 * T ** 3 / c
+    expected = -6 * k_Rb * DEFAULT_G ** 2 * T ** 3 / c
 
     assert relative_deviation(value = phase, reference = expected) < 1e-8
 
@@ -967,7 +967,7 @@ Note (previous version): The test used N = 1 and N = 2, imprinted in a single in
 def test_multi_diamond_interferometer_measures_g(diamonds, n):
     T = Decimal("0.2")
     phase = total_phase(
-        interferometer = create_MZI(time = T, diamonds = diamonds, N_LMT = n, k_eff = k_raman),
+        interferometer = create_MZI(time = T, diamonds = diamonds, N_LMT = n, k_eff = k_Rb),
         initial_velocity = diamonds * DEFAULT_G * T,
         include_FSL_contribution = True,
         include_Doppler_effect = True,
@@ -978,11 +978,11 @@ def test_multi_diamond_interferometer_measures_g(diamonds, n):
         expected_g = DEFAULT_G
 
     else:
-        recoil_velocity = n * Decimal(scp.hbar) * k_raman / (87 * Decimal(scp.proton_mass))
+        recoil_velocity = n * Decimal(scp.hbar) * k_Rb / (87 * Decimal(scp.proton_mass))
         d = Decimal(10) ** -6 + Decimal(12) / c
         expected_g = DEFAULT_G + d * recoil_velocity / (2 * diamonds * T ** 2)
 
-    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_raman, T = T, diamonds = diamonds), reference = expected_g) < 10 ** -10
+    assert relative_deviation(value = g_estimate(phase = phase, n = n, k = k_Rb, T = T, diamonds = diamonds), reference = expected_g) < 10 ** -10
 
 
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1069,7 +1069,7 @@ def test_split_lmt_pulses_of_a_bragg_mzi():
         T = T,
         n = 3,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     interferometer.pulses[0].duration = 2 * duration
     interferometer.pulses[1].detuning = Decimal("0.01")
@@ -1083,7 +1083,7 @@ def test_split_lmt_pulses_of_a_bragg_mzi():
         types.append(pulse.type)
         directions.append(pulse.direction)
         detunings.append(pulse.detuning)
-        assert pulse.k_vector == [k_raman / 2, k_raman / 2]
+        assert pulse.k_vector == [k_Rb / 2, k_Rb / 2]
 
     assert types == ["Bragg"] * 9
     assert directions == [None] * 9
@@ -1101,7 +1101,7 @@ def test_split_lmt_pulses_of_a_bragg_mzi():
 ''' Interferometers without LMT (at most one photon momentum per arm and pulse) stay as they are. '''
 @pytest.mark.parametrize("interferometer", [
     mzi(T = 1, n = 1, clock = True),
-    mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]),
+    mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]),
 ])
 def test_split_lmt_pulses_keeps_interferometers_without_lmt(interferometer):
     split, original_interval_lengths = ni.split_lmt_pulses(interferometer = interferometer)
@@ -1117,7 +1117,7 @@ def interferometer_with_unequal_photon_numbers() -> Interferometer:
         T = 1,
         n = 3,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     interferometer.lower_momentum = [0, 1, 3, 0]
 
@@ -1181,7 +1181,7 @@ def bragg_mzi_with_short_duration() -> Interferometer:
         T = 1,
         n = 3,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     for pulse in interferometer.pulses:
         pulse.duration = 5 * Decimal(10) ** -8
@@ -1214,12 +1214,12 @@ def even_clock_mzi_with_closing_light_up() -> Interferometer:
 Note (previous version): Both arms had to receive the same number of photon momenta (or none), and both had to start with the first split pulse. The sequences of the tests
 test_split_lmt_pulses_of_a_clock_mzi_with_an_even_number_of_photon_momenta and test_split_lmt_pulses_with_different_photon_numbers_on_the_arms were rejected. '''
 @pytest.mark.parametrize("interferometer, message", [
-    (mzi(T = 1, n = 3, interaction_type = "Two_Photon", clock = True, k_vector = [k_raman / 2, k_raman / 2]), "Raman pulse with 3 photon momenta"),
+    (mzi(T = 1, n = 3, interaction_type = "Two_Photon", clock = True, k_vector = [k_Rb / 2, k_Rb / 2]), "Raman pulse with 3 photon momenta"),
     (mzi(T = 1, n = 3, clock = False), "so an odd number changes it, but the upper arm stays in g"),
     (mzi(T = 1, n = 2, clock = True), "so an even number keeps it, but the upper arm goes from g to e"),
     (even_clock_mzi_with_closing_light_up(), "the first photon of each arm needs light travelling down"),
     (bragg_mzi_with_short_duration(), "the duration has to be longer"),
-    (mzi(T = Decimal("1.5e-6"), n = 3, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]), "the interval to the next pulse is only"),
+    (mzi(T = Decimal("1.5e-6"), n = 3, interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]), "the interval to the next pulse is only"),
 ])
 def test_split_lmt_pulses_rejects_sequences_that_do_not_fit(interferometer, message):
     with pytest.raises(ValueError, match = message):
@@ -1441,12 +1441,12 @@ def test_test_mass_signal_does_not_depend_on_the_time_step() -> None:
 
 
 ''' The phase is second order in the time step (velocity Verlet, see atom_step): In the constant gradient, each part (propagation, separation and kick phase)
-of a Bragg MZI (k_raman, T = 1 s) changes 4 times as much from 250 to 500 steps as from 500 to 1000 steps (measured 4.000000 for each part, 3.9997 for the total).
+of a Bragg MZI (k_Rb, T = 1 s) changes 4 times as much from 250 to 500 steps as from 500 to 1000 steps (measured 4.000000 for each part, 3.9997 for the total).
 With 1000 steps, the kick and the propagation phase are each still off by about 4e-5 rad, with opposite signs, s.t. they cancel in the total.
 Note (previous version): With the semi-implicit Euler steps (velocity from the acceleration at the height after the step), the ratios were about 2 (first order),
 and the propagation and the separation phase each differed by about 0.12 rad between 1000 and 2000 steps (with opposite signs). '''
 def test_phase_is_second_order_in_the_time_step():
-    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2])
 
     phases = list()
     for time_discretization in [250, 500, 1000]:
@@ -1479,8 +1479,8 @@ def test_swapping_the_arms_flips_the_sign():
 
 
 def test_single_and_two_photon_transitions_agree_without_fsl():
-    single = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Single_Photon", k_vector = k_raman))
-    double = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2]))
+    single = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Single_Photon", k_vector = k_Rb))
+    double = total_phase(interferometer = mzi(T = 1, n = 1, interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]))
 
     assert abs(single / double - 1) < Decimal("1e-20")
 
@@ -1522,8 +1522,8 @@ def test_gravity_gradient_correction(initial_height, initial_velocity):
 
 ''' Equivalence principle: In a homogeneous field the phase must not depend on the mass of the atom. '''
 def test_phase_does_not_depend_on_mass_in_homogeneous_field():
-    light = total_phase(interferometer = mzi(T = Decimal("0.2"), n = 5, k_vector = k_raman), initial_velocity = 2)
-    heavy = total_phase(interferometer = mzi(T = Decimal("0.2"), n = 5, nucleon_number = 87 * 10 ** 6, k_vector = k_raman), initial_velocity = 2)
+    light = total_phase(interferometer = mzi(T = Decimal("0.2"), n = 5, k_vector = k_Rb), initial_velocity = 2)
+    heavy = total_phase(interferometer = mzi(T = Decimal("0.2"), n = 5, nucleon_number = 87 * 10 ** 6, k_vector = k_Rb), initial_velocity = 2)
 
     assert abs(light - heavy) < Decimal("1e-20")
 
@@ -1536,10 +1536,10 @@ def test_recoil_gravity_gradient_term(detection_time: Decimal) -> None:
     T, n, nucleon_number = Decimal("0.2"), 5, 87
     settings: dict[str, Any] = dict(initial_velocity = 2, gravity_model = "constant gradient", detection_time = detection_time)
 
-    light = total_phase(interferometer = mzi(T = T, n = n, nucleon_number = nucleon_number, k_vector = k_raman), **settings)
-    heavy = total_phase(interferometer = mzi(T = T, n = n, nucleon_number = nucleon_number * 10 ** 6, k_vector = k_raman), **settings)
+    light = total_phase(interferometer = mzi(T = T, n = n, nucleon_number = nucleon_number, k_vector = k_Rb), **settings)
+    heavy = total_phase(interferometer = mzi(T = T, n = n, nucleon_number = nucleon_number * 10 ** 6, k_vector = k_Rb), **settings)
 
-    expected = Decimal(scp.hbar) * (n * k_raman) ** 2 * DEFAULT_GRAVITY_GRADIENT * T ** 3 / (2 * nucleon_number * Decimal(scp.proton_mass))
+    expected = Decimal(scp.hbar) * (n * k_Rb) ** 2 * DEFAULT_GRAVITY_GRADIENT * T ** 3 / (2 * nucleon_number * Decimal(scp.proton_mass))
 
     assert relative_deviation(value = light - heavy, reference = expected) < 10 ** -5
 
@@ -1839,11 +1839,11 @@ def test_two_photon_gradiometer_gravitational_wave_response_matches_analytical_f
     clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
 
     if pulse_type == "Raman":
-        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
-        internal_state_share = (k_vector[0] - k_vector[1]) / k_raman
+        k_vector = [k_Rb / 2 + clock_frequency / (2 * c), k_Rb / 2 - clock_frequency / (2 * c)]
+        internal_state_share = (k_vector[0] - k_vector[1]) / k_Rb
 
     else:
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
         internal_state_share = Decimal(0)
 
     settings: dict[str, Any] = dict(
@@ -1879,7 +1879,7 @@ def test_two_photon_gradiometer_gravitational_wave_response_matches_analytical_f
 
     total_response = response["Propagation"] + response["Separation"] + response["Kick"]
     atom_response = response["Propagation"] + response["Separation"]
-    analytical_response = - 2 * k_raman * Decimal(h) * L
+    analytical_response = - 2 * k_Rb * Decimal(h) * L
 
     assert relative_deviation(value = total_response, reference = analytical_response) < 10 ** -10
 
@@ -1910,14 +1910,14 @@ def test_single_two_photon_mzi_gravitational_wave_response_matches_leading_order
     f = 1
     baseline = Decimal(102)
     initial_velocity = DEFAULT_G * T
-    recoil_velocity = Decimal(scp.hbar) * k_raman / (87 * Decimal(scp.m_p))
+    recoil_velocity = Decimal(scp.hbar) * k_Rb / (87 * Decimal(scp.m_p))
     clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
 
     if pulse_type == "Raman":
-        k_vector = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
+        k_vector = [k_Rb / 2 + clock_frequency / (2 * c), k_Rb / 2 - clock_frequency / (2 * c)]
 
     else:
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
 
     settings: dict[str, Any] = dict(
         interferometer = mzi(
@@ -1945,7 +1945,7 @@ def test_single_two_photon_mzi_gravitational_wave_response_matches_leading_order
         height_estimate += weights[i] * (z - mirror_height) * strain
         baseline_estimate += weights[i] * baseline * strain
 
-    estimate = k_raman * height_estimate / 2 + (k_vector[0] - k_vector[1]) * baseline_estimate / 2
+    estimate = k_Rb * height_estimate / 2 + (k_vector[0] - k_vector[1]) * baseline_estimate / 2
 
     assert relative_deviation(value = response, reference = estimate) < 10 ** -8
 
@@ -2038,7 +2038,7 @@ def test_laser_phase_noise_sign_follows_absorption_and_emission(direction: str) 
 ''' Mirror jitter: A displacement x(t) of the retro-reflection mirror changes the path of the retro-reflected beam by 2 x(t), the direct beam is not affected.
 The two-photon pulses pick up 2 k_1 x(t) (k_eff x(t) for k_1 = k_2 = k_eff / 2) and the MZI combines them to 2 k_1 (x(0) - 2 x(T) + x(2T)).
 Unequal beams show that only the k-vector of the retro-reflected beam (k_1) enters. Single photon pulses do not use the mirror. '''
-@pytest.mark.parametrize("k_1, k_2", [(k_raman / 2, k_raman / 2), (k_raman / 4, 3 * k_raman / 4)])
+@pytest.mark.parametrize("k_1, k_2", [(k_Rb / 2, k_Rb / 2), (k_Rb / 4, 3 * k_Rb / 4)])
 def test_mirror_jitter_is_imprinted_at_the_pulses(k_1: Decimal, k_2: Decimal) -> None:
     T = Decimal(1)
     random_phases = np.random.default_rng(3).uniform(0, 2 * np.pi, len(gm.frequencies_and_amplitudes)).tolist()
@@ -2068,7 +2068,7 @@ def mirror_jitter_mzi(
         T = T,
         n = n,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     interferometer.noise = ["Mirror Jitter"]
 
@@ -2119,7 +2119,7 @@ def test_mirror_jitter_is_taken_at_the_reflection_times():
                     time = pulse_times[index] + j * delta + baseline / c
                 )
             )
-            expected += 2 * k_raman / 2 * weights[index] * position
+            expected += 2 * k_Rb / 2 * weights[index] * position
 
     assert expected != 0
     assert abs(noise - expected) < 10 ** -20
@@ -2190,7 +2190,7 @@ use the reference velocity now (photon_wave_number). '''
 def test_mirror_jitter_does_not_see_the_doppler_tuning(include_Doppler_effect):
     T = Decimal(1)
     initial_velocity = Decimal(10)
-    k_1 = k_raman / 2
+    k_1 = k_Rb / 2
     baseline = Decimal(12)
     random_phases = random_mirror_phases(seed = 3)
     interferometer = mzi(
@@ -2247,7 +2247,7 @@ def test_random_phases_need_one_phase_per_line(noise_source, argument, differenc
         T = 1,
         n = 1,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     interferometer.noise = [noise_source]
 
@@ -2328,7 +2328,7 @@ def two_photon_laser_noise_mzi(
         T = T,
         n = n,
         interaction_type = "Two_Photon",
-        k_vector = [k_raman / 2, k_raman / 2]
+        k_vector = [k_Rb / 2, k_Rb / 2]
     )
     interferometer.noise = ["Laser Phase"]
 
@@ -2354,7 +2354,7 @@ def laser_2_noise_of_two_photon_mzi(
     With the kicks at the pulse times, this helper deviates from numerical_phases by 2e-20 rad in test_two_photon_laser_phase_noise_emission_times_with_fsl, at the interaction times by 1e-37 rad.
     Note (previous version): All n photon momenta of a pulse were imprinted in a single instant, and the kicks were taken at the pulse times instead of the interaction times.
     This changed the emission times of laser 2 by ~3e-18 s, below the float resolution of the time near 1 s (2e-16 s). """
-    single_recoil_velocity = Decimal(scp.hbar / (87 * scp.proton_mass)) * k_raman
+    single_recoil_velocity = Decimal(scp.hbar / (87 * scp.proton_mass)) * k_Rb
     upper_laser_height = lower_laser_height + baseline
     delta = Decimal(10) ** -6
 
@@ -2748,8 +2748,8 @@ and hence the light travel times, which changes the time in the excited state by
 @pytest.mark.parametrize("include_FSL", [False, True])
 def test_open_raman_mzi_has_no_internal_phase_only_with_a_resonant_pair(include_FSL, open_time):
     clock_frequency = Decimal(2 * scp.pi * 6.8 * 10 ** 9)
-    resonant_beams = [k_raman / 2 + clock_frequency / (2 * c), k_raman / 2 - clock_frequency / (2 * c)]
-    equal_beams = [k_raman / 2, k_raman / 2]
+    resonant_beams = [k_Rb / 2 + clock_frequency / (2 * c), k_Rb / 2 - clock_frequency / (2 * c)]
+    equal_beams = [k_Rb / 2, k_Rb / 2]
 
     resonant_change = phase_change_by_opening(
         pulse_type = "Raman",
@@ -2904,7 +2904,7 @@ def test_raises_if_atom_leaves_the_baseline_before_the_detection() -> None:
 Light from below cannot reach an atom below the mirror, light from above cannot reach an atom above the upper laser. '''
 def test_laser_geometry_of_the_interferometer_is_used() -> None:
     # Launched with 5 m/s, the atom falls to -9.6 m before the last pulse: below the default mirror at -1 m, above a mirror at -20 m.
-    beams = [k_raman / 2, k_raman / 2]
+    beams = [k_Rb / 2, k_Rb / 2]
     with pytest.raises(ni.AtomOutsideBaselineError):
         numerical_phases(interferometer = mach_zehnder(T = 1, k_vector = beams), initial_height = 0, initial_velocity = 5)
     assert numerical_phases(interferometer = mach_zehnder(T = 1, k_vector = beams, lower_laser_height = -20, baseline = 32), initial_height = 0, initial_velocity = 5)[0] is not None
@@ -2923,7 +2923,7 @@ def test_laser_geometry_of_the_interferometer_is_used() -> None:
 in a homogeneous field therefore leaves the kick phase unchanged, also with the Doppler tuning, where k changes from pulse to pulse. With k z measured from the origin, the kick phase
 of the Raman MZI changed by - k delta_z g^2 T^2 / c^2 (1.2e-7 rad for 7 m). '''
 @pytest.mark.parametrize("geometry", [
-    lambda lower: mach_zehnder(T = 1, k_vector = [k_raman / 2, k_raman / 2], lower_laser_height = lower),
+    lambda lower: mach_zehnder(T = 1, k_vector = [k_Rb / 2, k_Rb / 2], lower_laser_height = lower),
     lambda lower: mach_zehnder(T = 1, k_vector = k_clock, interaction_type = "Single_Photon", clock = True, direction = "Up", lower_laser_height = lower),
     lambda lower: mach_zehnder(T = 1, k_vector = k_clock, interaction_type = "Single_Photon", clock = True, direction = "Down", lower_laser_height = lower),
     lambda lower: create_MZI(time = Decimal("0.5"), diamonds = 2, N_LMT = 5, k_eff = k_clock, lower_laser_height = lower),
@@ -3282,7 +3282,7 @@ def test_single_photon_state_change_needs_momentum_transfer() -> None:
 
 def test_single_photon_frequency_has_to_match_clock_frequency() -> None:
     with pytest.raises(ValueError, match = "clock_frequency"):
-        fsl_phases(interferometer = mzi(clock = True, k_vector = k_raman))
+        fsl_phases(interferometer = mzi(clock = True, k_vector = k_Rb))
 
 
 
@@ -3318,8 +3318,8 @@ def test_gradiometer_measures_the_given_gradient() -> None:
 
 ''' A LightPulse checks its k-vector at the construction (see tests/test_classes.py). numerical_phases checks it again, since it can be changed afterwards. '''
 def test_two_photon_pulses_need_two_k_vectors():
-    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
-    interferometer.pulses[1].k_vector = k_raman  # Changed after the construction, which validates it.
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2])
+    interferometer.pulses[1].k_vector = k_Rb  # Changed after the construction, which validates it.
 
     with pytest.raises(ValueError, match = "Pulse 1 is a Bragg pulse and needs the k-vectors of both beams"):
         total_phase(interferometer = interferometer)
@@ -3340,10 +3340,10 @@ def test_all_pulses_need_the_same_effective_k_vector():
 
 
 def test_all_two_photon_pulses_need_the_same_beams():
-    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_raman / 2, k_raman / 2])
+    interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2])
     interferometer.pulses[1] = LightPulse(
         type = "Bragg",
-        k_vector = [k_raman / 4, 3 * k_raman / 4]
+        k_vector = [k_Rb / 4, 3 * k_Rb / 4]
     )
 
     with pytest.raises(ValueError, match = "All two-photon pulses need the same beams \\[k_1, k_2\\], but pulse 1"):
