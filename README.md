@@ -86,6 +86,7 @@ gradiometers, gravitational waves, laser phase noise, test masses, tides and gra
   See [src/phase/geometries.py](src/phase/geometries.py) for examples.
 - **Result:** `numerical_phases` returns `[propagation phase, separation phase, laser phase, upper arm trajectory, lower arm trajectory]`. If an atom leaves the baseline between the lasers
   before the detection, the phase has no meaning and `numerical_phases` raises an `AtomOutsideBaselineError` (a `ValueError`).
+  `plot_trajectories` takes the same arguments and plots both arms.
 - **Laser phase noise:** The light carries the laser phase of its emission time. Two-photon pulses absorb from laser 1 (the retro-reflected beam) and emit into laser 2 (the direct beam),
   two independent lasers: pass the random phases of both, `random_phases_laser_noise` and `random_phases_laser_noise_2`. Laser 2 is emitted 2 (z_atom - z_mirror) / c after laser 1, so its noise does not cancel in a two-photon gradiometer.
 - **Laser carrier phase:** The lasers run continuously. With `include_internal_state_changes = True`, the photon that changes the internal state carries the carrier phase - ω t of its emission time,

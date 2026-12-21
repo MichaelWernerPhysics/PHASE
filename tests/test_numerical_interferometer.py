@@ -36,6 +36,7 @@ from phase.numerical_interferometer import (
     numerical_differential_interferometer,
     numerical_phases,
     numerical_same_interferometer_height_difference,
+    plot_trajectories,
 )
 
 pytestmark = pytest.mark.usefixtures("phase_precision")
@@ -1440,6 +1441,59 @@ def test_test_mass_signal_does_not_depend_on_the_time_step() -> None:
     assert total_phase(interferometer = mzi(), **test_mass) == total_phase(interferometer = mzi(), time_discretization = 1000, **test_mass)
 
 
+''' The signal of a test mass is the phase with the test mass minus the phase without it (two runs). In first order perturbation theory, it is - (m / hbar) times the integral
+of the potential of the test mass along both arms, upper minus lower. We integrate this potential along the trajectories that numerical_phases returns (trapezoidal rule
+over the time steps) and compare it to the difference of the total phases. For the simplified Stanford mass at 4 m (signal - 1.6818e-3 rad), both agree to 7e-7 to 9e-7 for 400 time steps per free propagation, with and without the finite speed of light
+and a gravity gradient. This remainder is the error of the trapezoidal rule: The perturbation theory itself holds to 1e-7 here.
+Note (previous version): The former argument only_tungsten = True gave this integral as the propagation phase of a single run (to 3e-11 to 1e-7 of the difference of the two runs),
+next to the separation and the kick phase of the full field. '''
+@pytest.mark.parametrize("include_FSL", [False, True])
+@pytest.mark.parametrize("gravity_model", ["homogeneous", "constant gradient"])
+def test_test_mass_signal_is_the_integral_of_its_potential_along_the_arms(gravity_model, include_FSL):
+    test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0)
+    tungsten_positions = [4.0]
+    initial_height = Decimal(0)
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]),
+        initial_height = initial_height,
+        initial_velocity = 10,
+        gravity_model = gravity_model,
+        include_FSL_contribution = include_FSL,
+        time_discretization = 400
+    )
+
+    phases_without_test_mass = numerical_phases(**settings)
+    phases_with_test_mass = numerical_phases(test_mass = test_mass, tungsten_positions = tungsten_positions, **settings)
+    signal = sum(phases_with_test_mass[:3]) - sum(phases_without_test_mass[:3])
+
+    def test_mass_potential(height: Decimal) -> Decimal:
+
+        """ Potential of the test mass alone: the potential with minus the potential without the test mass. """
+        potential_with_test_mass = gm.model_phi(h = height, model = gravity_model, absolute_time = Decimal(0), test_mass = test_mass, tungsten_positions = tungsten_positions)
+        potential_without_test_mass = gm.model_phi(h = height, model = gravity_model, absolute_time = Decimal(0))
+        return potential_with_test_mass - potential_without_test_mass
+
+    def potential_integral(trajectory: list) -> Decimal:
+
+        """ Integral of the test mass potential over time along one arm. Each entry of the trajectory is [height at the end of a step, length of the step, internal state]. """
+        integral = Decimal(0)
+        start_potential = test_mass_potential(height = initial_height)
+        for step_index in range(len(trajectory)):
+            end_potential = test_mass_potential(height = trajectory[step_index][0])
+            integral += trajectory[step_index][1] * (start_potential + end_potential) / 2
+            start_potential = end_potential
+
+        return integral
+
+    hbar_over_m = Decimal(scp.hbar / (87 * scp.proton_mass))
+    upper_integral = potential_integral(trajectory = phases_with_test_mass[3])
+    lower_integral = potential_integral(trajectory = phases_with_test_mass[4])
+    first_order_signal = - (upper_integral - lower_integral) / hbar_over_m
+
+    assert abs(signal) > 10 ** -3
+    assert relative_deviation(value = first_order_signal, reference = signal) < 2 * 10 ** -6
+
+
 ''' The phase is second order in the time step (velocity Verlet, see atom_step): In the constant gradient, each part (propagation, separation and kick phase)
 of a Bragg MZI (k_Rb, T = 1 s) changes 4 times as much from 250 to 500 steps as from 500 to 1000 steps (measured 4.000000 for each part, 3.9997 for the total).
 With 1000 steps, the kick and the propagation phase are each still off by about 4e-5 rad, with opposite signs, s.t. they cancel in the total.
@@ -1603,6 +1657,145 @@ def test_former_and_new_gravity_model_names_are_not_mixed() -> None:
     former: dict[str, Any] = dict(ideal_trajectory = "homogeneous")
     with pytest.raises(TypeError, match = "not both"):
         numerical_phases(interferometer = mzi(), initial_height = 0, initial_velocity = 10, gravity_model = "constant gradient", **former)
+
+
+''' The removed argument print_trajectory is still accepted until version 1.0, with a DeprecationWarning. It no longer has an effect: The phases are those of a call
+without it, also through the wrappers, and no figure is opened (plot_trajectories shows the plot now). '''
+@pytest.mark.parametrize("print_trajectory", [True, False])
+def test_removed_argument_print_trajectory_is_deprecated(print_trajectory):
+    import matplotlib.pyplot as mpl
+
+    settings: dict[str, Any] = dict(interferometer = mzi(), include_FSL_contribution = False, include_Doppler_effect = False, time_discretization = 20)
+    expected = numerical_phases(initial_height = 0, initial_velocity = 10, **settings)
+    expected_gradiometer = numerical_same_interferometer_height_difference(init_height = Decimal(0), init_velocity = Decimal(10), height_delta = Decimal(1), **settings)
+
+    # The removed argument is passed as a dictionary, since the signatures (and with them the type checker) no longer know it.
+    removed: dict[str, Any] = dict(print_trajectory = print_trajectory)
+
+    with pytest.warns(DeprecationWarning, match = "plot_trajectories"):
+        assert numerical_phases(initial_height = 0, initial_velocity = 10, **removed, **settings) == expected
+
+    with pytest.warns(DeprecationWarning, match = "plot_trajectories"):
+        assert num_phase_with_origin(init_height = 0, init_velocity = 10, **removed, **settings) == expected[0] + expected[1] + expected[2]
+
+    with pytest.warns(DeprecationWarning, match = "plot_trajectories"):
+        assert numerical_same_interferometer_height_difference(init_height = Decimal(0), init_velocity = Decimal(10), height_delta = Decimal(1), **removed, **settings) == expected_gradiometer
+
+    assert len(mpl.get_fignums()) == 0
+
+
+''' The removed argument only_tungsten is still accepted until version 1.0 with its former default False, with a DeprecationWarning and the same phases, also through the wrappers.
+only_tungsten = True raises a ValueError instead: Ignoring it would silently return the full propagation phase instead of the part of the test mass. '''
+def test_removed_argument_only_tungsten_is_deprecated():
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(),
+        include_FSL_contribution = False,
+        include_Doppler_effect = False,
+        time_discretization = 20,
+        test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0),
+        tungsten_positions = [4.0]
+    )
+    expected = numerical_phases(initial_height = 0, initial_velocity = 10, **settings)
+
+    # The removed argument is passed as a dictionary, since the signatures (and with them the type checker) no longer know it.
+    former_default: dict[str, Any] = dict(only_tungsten = False)
+    removed_option: dict[str, Any] = dict(only_tungsten = True)
+
+    with pytest.warns(DeprecationWarning, match = "only_tungsten"):
+        assert numerical_phases(initial_height = 0, initial_velocity = 10, **former_default, **settings) == expected
+
+    with pytest.warns(DeprecationWarning, match = "only_tungsten"):
+        assert num_phase_with_origin(init_height = 0, init_velocity = 10, **former_default, **settings) == expected[0] + expected[1] + expected[2]
+
+    with pytest.raises(ValueError, match = "minus the phase without it"):
+        numerical_phases(initial_height = 0, initial_velocity = 10, **removed_option, **settings)
+
+    with pytest.raises(ValueError, match = "minus the phase without it"):
+        num_phase_with_origin(init_height = 0, init_velocity = 10, **removed_option, **settings)
+
+
+''' plot_trajectories calls numerical_phases with the given arguments and plots the trajectories that it returns: one line per arm (upper arm black, lower arm red),
+which starts at the initial height at t = 0 and then follows the heights at the ends of the time steps. The other arguments are passed on to numerical_phases:
+Here the number of time steps sets the number of points, and the gravity gradient changes the heights.
+Note (previous version): The plot was the argument print_trajectory of numerical_phases and its wrappers, without a test. '''
+@pytest.mark.parametrize("include_FSL", [True, False])
+def test_plot_trajectories_shows_both_arms_of_numerical_phases(include_FSL):
+    initial_height = Decimal("0.5")
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(interaction_type = "Two_Photon", k_vector = [k_Rb / 2, k_Rb / 2]),
+        initial_height = initial_height,
+        initial_velocity = 10,
+        gravity_model = "constant gradient",
+        detection_time = Decimal("0.1"),
+        include_FSL_contribution = include_FSL,
+        time_discretization = 20
+    )
+
+    phases = numerical_phases(**settings)
+    figure = plot_trajectories(show = False, **settings)
+
+    assert len(figure.axes) == 1
+    lines = figure.axes[0].get_lines()
+    assert len(lines) == 2
+    assert lines[0].get_color() == "black"
+    assert lines[1].get_color() == "red"
+    assert lines[0].get_label() == "Upper arm"
+    assert lines[1].get_label() == "Lower arm"
+
+    for arm in range(2):
+        trajectory = phases[3 + arm]
+        plotted_times = np.asarray(lines[arm].get_xdata(), dtype = float)
+        plotted_heights = np.asarray(lines[arm].get_ydata(), dtype = float)
+
+        """ The two free propagations between the pulses have 20 steps each. With the start, the plot has one point more than the trajectory has steps. """
+        assert len(trajectory) > 2 * 20
+        assert len(plotted_times) == len(trajectory) + 1
+        assert len(plotted_heights) == len(trajectory) + 1
+
+        assert plotted_times[0] == 0
+        assert plotted_heights[0] == float(initial_height)
+
+        time = Decimal(0)
+        for step_index in range(len(trajectory)):
+            time += trajectory[step_index][1]
+            assert plotted_times[step_index + 1] == float(time)
+            assert plotted_heights[step_index + 1] == float(trajectory[step_index][0])
+
+        """ Both arms end at the detection, 2 T + 0.1 s after the first pulse (plus the light travel times with the finite speed of light, below 10 ** -7 s). """
+        assert abs(plotted_times[-1] - 2.1) < 10 ** -6
+
+    """ The arms separate by v_rec T = hbar k T / m for T = 1 s and close again. """
+    upper_heights = np.asarray(lines[0].get_ydata(), dtype = float)
+    lower_heights = np.asarray(lines[1].get_ydata(), dtype = float)
+    largest_separation = 0.0
+    for step_index in range(len(upper_heights)):
+        largest_separation = max(largest_separation, upper_heights[step_index] - lower_heights[step_index])
+
+    recoil_separation = float(scp.hbar * float(k_Rb) / (87 * scp.proton_mass))
+    assert abs(largest_separation / recoil_separation - 1) < 10 ** -3
+    assert abs(upper_heights[-1] - lower_heights[-1]) < 10 ** -6
+
+
+''' plot_trajectories opens the plot window (matplotlib.pyplot.show) by default and only builds the figure with show = False. '''
+def test_plot_trajectories_opens_the_window_only_with_show(monkeypatch):
+    import matplotlib.pyplot as mpl
+
+    show_calls = list[int]()
+    monkeypatch.setattr(mpl, "show", lambda: show_calls.append(1))
+
+    settings: dict[str, Any] = dict(
+        interferometer = mzi(),
+        initial_height = 0,
+        initial_velocity = 10,
+        include_FSL_contribution = False,
+        time_discretization = 5
+    )
+
+    plot_trajectories(show = False, **settings)
+    assert len(show_calls) == 0
+
+    plot_trajectories(**settings)
+    assert len(show_calls) == 1
 
 
 ''' The noise list knows 'Mirror Jitter' and 'Laser Phase'. Unknown entries, e.g. the removed 'Gravity' noise, the former name 'Seismic' of the mirror jitter or typos,

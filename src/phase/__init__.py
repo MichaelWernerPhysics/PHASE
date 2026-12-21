@@ -32,4 +32,5 @@ from phase.numerical_interferometer import (
     numerical_differential_interferometer as numerical_differential_interferometer,
     numerical_phases as numerical_phases,
     numerical_same_interferometer_height_difference as numerical_same_interferometer_height_difference,
+    plot_trajectories as plot_trajectories,
 )

@@ -135,8 +135,6 @@ def model_phi(
         test_mass: TestMass | None = None,
         # If tungsten masses are included, this is a list of their heights in m. Example: [1, 6.3] for two blocks at 1m and 6.3m.
         tungsten_positions: Sequence[float] | float | None = None,
-        # If True, only the potential of the test masses and the GGN is returned.
-        only_tungsten: bool = False,
         # Gravity gradient noise. None means no GGN.
         GGN_noise: GGN_Noise_Model | None = None,
         # Reference height of the GGN model "underground" in m, see gravity_gradient_noise_potential.
@@ -183,9 +181,7 @@ def model_phi(
             test_mass = test_mass
         ))  # in J/kg
 
-    if only_tungsten:
-        return tungsten_potential + ggn_pot
-
+    # Note (previous version): The argument only_tungsten = True returned only the potential of the test masses and the GGN, without the background field.
     if model.lower() == "homogeneous":
         return (g + additional_global_acceleration) * h + tungsten_potential + ggn_pot
 
@@ -209,8 +205,6 @@ def model_g(
         test_mass: TestMass | None = None,
         # If tungsten masses are included, this is a list of their heights in m.
         tungsten_positions: Sequence[float] | float | None = None,
-        # If True, only the acceleration of the test masses is returned.
-        only_tungsten: bool = False,
         # Gravitational acceleration in m/s^2.
         g: Decimal = DEFAULT_G,
         # Vertical gravity gradient in 1/s^2. Only used for the model "constant gradient".
@@ -229,9 +223,7 @@ def model_g(
             test_mass = test_mass
         ))    # in m/s^2
 
-    if only_tungsten:
-        return tungsten_acceleration
-
+    # Note (previous version): The argument only_tungsten = True returned only the acceleration of the test masses.
     if model.lower() == "homogeneous":
         return g + additional_global_acceleration + tungsten_acceleration
 

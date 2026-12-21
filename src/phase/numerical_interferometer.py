@@ -32,6 +32,7 @@ Entry points:
 - num_phase_with_origin: one interferometer, one selected phase part or their sum.
 - numerical_differential_interferometer: difference of two interferometers (e.g. two species) with the same lasers and initial conditions.
 - numerical_same_interferometer_height_difference: gradiometer, the same interferometer at two initial heights.
+- plot_trajectories: plot of both arms of an interferometer (height over time).
 All of them compute with 45 significant digits, also in worker threads, and leave the Decimal context of the caller unchanged.
 """
 
@@ -40,7 +41,7 @@ import math
 import warnings
 from collections.abc import Callable
 from decimal import Decimal, localcontext
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import scipy.constants as spc
 
@@ -66,16 +67,29 @@ from phase.gravitational_model import (
 )
 from phase.laser_phase_noise_model import phase_noise
 
+if TYPE_CHECKING:
+    # Only for the annotation of plot_trajectories: matplotlib itself is imported there, so that the phase calculations do not need it.
+    from matplotlib.figure import Figure
+
 
 class AtomOutsideBaselineError(ValueError):
     """ An atom leaves the baseline between the lower laser (or the retro-reflection mirror) and the upper laser. The light cannot reach it there, so the phase has no meaning. """
 
 
-def accept_deprecated_gravity_model_names[**P, R](function: Callable[P, R]) -> Callable[P, R]:
+def accept_deprecated_arguments[**P, R](function: Callable[P, R]) -> Callable[P, R]:
 
-    """ Accepts the former names ideal_potential and ideal_trajectory with a DeprecationWarning, until version 1.0.
+    """ Accepts former and removed arguments with a DeprecationWarning, until version 1.0, so that old calls keep running.
+
+    Former names ideal_potential and ideal_trajectory (now gravity_model and trajectory_gravity_model):
     Both former parameters had the default "homogeneous", independently of each other. A missing one is therefore set to "homogeneous", not to the other one,
-    so that old calls give the same results. """
+    so that old calls give the same results.
+
+    Removed argument print_trajectory: It no longer has an effect, the function plot_trajectories shows the plot.
+
+    Removed argument only_tungsten: False was the default and changes nothing. True cannot be ignored, since the propagation phase would silently be a different quantity,
+    so it raises a ValueError. The signal of a test mass is the phase with the test mass minus the phase without it.
+
+    Note (previous version): The decorator was called accept_deprecated_gravity_model_names and only knew the former names. """
 
     @functools.wraps(function)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
@@ -93,6 +107,28 @@ def accept_deprecated_gravity_model_names[**P, R](function: Callable[P, R]) -> C
             )
             kwargs["gravity_model"] = former.get("ideal_potential", "homogeneous")
             kwargs["trajectory_gravity_model"] = former.get("ideal_trajectory", "homogeneous")
+
+        if "print_trajectory" in kwargs:
+            kwargs.pop("print_trajectory")
+            warnings.warn(
+                "print_trajectory is deprecated and no longer has an effect. It will be removed in version 1.0. Use plot_trajectories to plot both arms.",
+                DeprecationWarning,
+                stacklevel = 2,
+            )
+
+        if "only_tungsten" in kwargs:
+            only_tungsten = kwargs.pop("only_tungsten")
+
+            if only_tungsten:
+                raise ValueError(
+                    "only_tungsten = True is no longer supported. The signal of a test mass is the phase with the test mass minus the phase without it (two runs)."
+                )
+
+            warnings.warn(
+                "only_tungsten is deprecated and will be removed in version 1.0. Leave it out: False was the default.",
+                DeprecationWarning,
+                stacklevel = 2,
+            )
 
         return function(*args, **kwargs)
 
@@ -906,7 +942,7 @@ def split_lmt_pulses(
 
 
 # Numerical phase of an interferometer for the given initial conditions. Returns [propagation phase, separation phase, kick phase, upper trajectory, lower trajectory].
-@accept_deprecated_gravity_model_names
+@accept_deprecated_arguments
 @_with_phase_precision
 def numerical_phases(
     # Interferometer geometry: pulse times, momentum transfers, internal states, light pulses (LightPulse: interaction type, k-vector, light direction, detuning), lasers and noise sources.
@@ -956,11 +992,10 @@ def numerical_phases(
     test_mass: TestMass | None = None,
     # Heights of the test masses in m (a list or a single height). Needs test_mass.
     tungsten_positions: list | float | None = None,
-    # True: The propagation phase contains only the potential of the test masses (and GGN), without the kinetic energy and the background field
-    # (with internal states, the extra rest energy of the excited state remains). The trajectories still use the full field. Isolates the test mass contribution to the propagation phase.
-    only_tungsten: bool = False,
-    # Plot both trajectories after the calculation (matplotlib, blocks until the window is closed).
-    print_trajectory: bool = False,
+    # Note (previous version): The argument only_tungsten = True reduced the propagation phase to the potential of the test masses (and the GGN) along the trajectories of the full field.
+    # The signal of a test mass is the phase with the test mass minus the phase without it (two runs), see the note in potential_energy_per_mass.
+    # The argument print_trajectory = True plotted both trajectories after the calculation, which plot_trajectories does now.
+    # Both are still accepted with a DeprecationWarning until version 1.0 (accept_deprecated_arguments).
     # Gravity gradient noise (GGN_Noise_Model), added to the potential of the propagation phase, not to the trajectories. None means no GGN.
     GGN_noise: GGN_Noise_Model | None = None,
     # Height of the surface in m in the coordinates of the interferometer, for the GGN model "underground" (depth z_offset - z), see gravity_gradient_noise_potential.
@@ -3711,7 +3746,12 @@ def numerical_phases(
 
     def potential_energy_per_mass(height: Decimal, absolute_time: Decimal) -> Decimal:
 
-        """ Potential energy per mass phi(z, t) of the propagation phase. With only_tungsten, only the test masses (and the GGN) enter. """
+        """ Potential energy per mass phi(z, t) of the propagation phase.
+        Note (previous version): With the former argument only_tungsten, only the test masses (and the GGN) entered here and the kinetic energy was left out of the Lagrangian.
+        The propagation phase was then - (m / hbar) times the integral of the test mass potential along both arms (upper minus lower), i.e. the signal of the test mass
+        in first order perturbation theory, while the separation and the kick phase stayed those of the full field. Measured before its removal (Bragg Mach-Zehnder interferometer,
+        T = 1 s, simplified Stanford mass at 4 m): This propagation phase agreed with the total phase with minus without the test mass (- 1.6818e-3 rad) to 3e-11 in a
+        homogeneous field without the finite speed of light and to 1e-7 with a gradient and the finite speed of light. The signal is now this difference of two runs. """
         return model_phi(
             h = height,
             model = gravity_model,
@@ -3721,22 +3761,15 @@ def numerical_phases(
             g = g,
             gravity_gradient = gravity_gradient,
             test_mass = test_mass,
-            only_tungsten = only_tungsten,
             GGN_noise = GGN_noise,
             z_offset = z_offset
         )
 
     def lagrangian_per_mass(velocity: Decimal, potential: Decimal) -> Decimal:
 
-        """ L / m = v^2 / 2 - phi, without the rest energy (see action_per_mass). With only_tungsten, the kinetic energy is left out.
-        Note (previous version): With internal states, it also contained the rest energy - c^2. """
-        if only_tungsten:
-            kinetic_energy = Decimal(0)
-
-        else:
-            kinetic_energy = velocity ** 2 / 2
-
-        return kinetic_energy - potential
+        """ L / m = v^2 / 2 - phi, without the rest energy (see action_per_mass).
+        Note (previous version): With internal states, it also contained the rest energy - c^2. With the former argument only_tungsten, the kinetic energy was left out. """
+        return velocity ** 2 / 2 - potential
 
     def action_per_mass(heights: list[list]) -> Decimal:
 
@@ -3827,49 +3860,6 @@ def numerical_phases(
     """ The propagation phase is the difference of the actions of both arms, in units of hbar (the prefactor m / hbar was left out of the Lagrangian). """
     propagation_phase = (action_per_mass(heights = upper_heights_numerics) - action_per_mass(heights = lower_heights_numerics)) / hbar_over_m
 
-    if print_trajectory:
-        """ Plot of both trajectories (upper arm black, lower arm red) over the time since the emission of the first pulse: the start at initial_height and the heights
-        at the ends of all steps. We import matplotlib only here, so that numerical_phases needs it only for this plot. """
-        import matplotlib.pyplot as mpl
-
-        """ Time at the end of each step, counted from the emission of the first pulse. """
-        upper_plot_times = [0.0]
-        upper_time = Decimal(0)
-        for time_index in range(len(upper_heights_numerics)):
-            upper_time += upper_heights_numerics[time_index][1]
-            upper_plot_times.append(float(upper_time))
-
-        lower_plot_times = [0.0]
-        lower_time = Decimal(0)
-        for time_index in range(len(lower_heights_numerics)):
-            lower_time += lower_heights_numerics[time_index][1]
-            lower_plot_times.append(float(lower_time))
-
-        mpl.figure()
-        mpl.xlabel("$t$ in [s]", size = 15)
-        mpl.ylabel("$z$ in [m]", size = 15)
-
-        # for index in range(len(interval_length_num)):
-        #     mpl.axvline(x = 0.0, color = "b", label = "axvline - full height")
-        #     mpl.axvline(x = float(sum(interval_length_num[:(index + 1)])), color = "b", label = "axvline - full height")
-
-        mpl.step(
-            upper_plot_times,
-            [float(initial_height)] + [float(item[0]) for item in upper_heights_numerics],
-            "-",
-            color = "black",
-            linewidth = 1,
-        )
-        mpl.step(
-            lower_plot_times,
-            [float(initial_height)] + [float(item[0]) for item in lower_heights_numerics],
-            "-",
-            color = "red",
-            linewidth = 1,
-        )
-
-        mpl.show()
-
     """ The three phases and both trajectories, see Returns in the docstring. """
     #print("Prop, Sep, Kick: ", propagation_phase, separation_phase, full_kick_phase)
     return [
@@ -3881,7 +3871,7 @@ def numerical_phases(
     ]
 
 
-@accept_deprecated_gravity_model_names
+@accept_deprecated_arguments
 @_with_phase_precision
 def num_phase_with_origin(
     interferometer: Interferometer,
@@ -3904,8 +3894,6 @@ def num_phase_with_origin(
     include_internal_state_changes: bool = False,
     test_mass: TestMass | None = None,
     tungsten_positions: list | float | None = None,
-    only_tungsten: bool = False,
-    print_trajectory: bool = False,
     GGN_noise: GGN_Noise_Model | None = None,
     z_offset: float = 10.0,
     time_discretization: int = 1000,
@@ -3943,8 +3931,6 @@ def num_phase_with_origin(
         include_internal_state_changes = include_internal_state_changes,
         tungsten_positions = tungsten_positions,
         test_mass = test_mass,
-        only_tungsten = only_tungsten,
-        print_trajectory = print_trajectory,
         GGN_noise = GGN_noise,
         z_offset = z_offset,
         time_discretization = time_discretization
@@ -3986,7 +3972,7 @@ def check_same_laser_geometry(
         )
 
 
-@accept_deprecated_gravity_model_names
+@accept_deprecated_arguments
 @_with_phase_precision
 def numerical_differential_interferometer(
     interferometer_1: Interferometer,
@@ -4010,10 +3996,8 @@ def numerical_differential_interferometer(
     include_internal_state_changes: bool = False,
     test_mass: TestMass | None = None,
     tungsten_positions: list | float | None = None,
-    only_tungsten: bool = False,
     GGN_noise: GGN_Noise_Model | None = None,
     z_offset: float = 10.0,
-    print_trajectory: bool = False,
     time_discretization: int = 1000
 ) -> Decimal:
 
@@ -4050,10 +4034,8 @@ def numerical_differential_interferometer(
         include_internal_state_changes = include_internal_state_changes,
         tungsten_positions = tungsten_positions,
         test_mass = test_mass,
-        only_tungsten = only_tungsten,
         GGN_noise = GGN_noise,
         z_offset = z_offset,
-        print_trajectory = print_trajectory,
         time_discretization = time_discretization
     )
 
@@ -4078,17 +4060,15 @@ def numerical_differential_interferometer(
         include_internal_state_changes = include_internal_state_changes,
         tungsten_positions = tungsten_positions,
         test_mass = test_mass,
-        only_tungsten = only_tungsten,
         GGN_noise = GGN_noise,
         z_offset = z_offset,
-        print_trajectory = print_trajectory,
         time_discretization = time_discretization
     )
 
     return if1 - if2
 
 
-@accept_deprecated_gravity_model_names
+@accept_deprecated_arguments
 @_with_phase_precision
 def numerical_same_interferometer_height_difference(
     interferometer: Interferometer,
@@ -4112,9 +4092,7 @@ def numerical_same_interferometer_height_difference(
     include_internal_state_changes: bool = False,
     test_mass: TestMass | None = None,
     tungsten_positions: list | float | None = None,
-    only_tungsten: bool = False,
     GGN_noise: GGN_Noise_Model | None = None,
-    print_trajectory: bool = False,
     z_offset: float = 10.0,
     time_discretization: int = 1000
 ) -> Decimal:
@@ -4148,10 +4126,8 @@ def numerical_same_interferometer_height_difference(
         include_internal_state_changes = include_internal_state_changes,
         tungsten_positions = tungsten_positions,
         test_mass = test_mass,
-        only_tungsten = only_tungsten,
         GGN_noise = GGN_noise,
         z_offset = z_offset,
-        print_trajectory = print_trajectory,
         time_discretization = time_discretization
     )
 
@@ -4176,14 +4152,99 @@ def numerical_same_interferometer_height_difference(
         include_internal_state_changes = include_internal_state_changes,
         tungsten_positions = tungsten_positions,
         test_mass = test_mass,
-        only_tungsten = only_tungsten,
         GGN_noise = GGN_noise,
         z_offset = z_offset,
-        print_trajectory = print_trajectory,
         time_discretization = time_discretization
     )
 
     return if1 - if2
+
+
+def plot_trajectories(
+    # Interferometer geometry, see numerical_phases.
+    interferometer: Interferometer,
+    # Height of the atoms in m when the sequence starts, see numerical_phases.
+    initial_height: Decimal | float | int,
+    # Velocity of the atoms in m/s (positive upwards) when the sequence starts, see numerical_phases.
+    initial_velocity: Decimal | float | int,
+    # True: Open the plot window (blocks until the window is closed). False: Only build the figure, e.g. to save it or to show it elsewhere.
+    show: bool = True,
+    # All other arguments of numerical_phases (gravity_model, detection_time, include_FSL_contribution, test_mass, ...). They are passed on unchanged.
+    **numerical_phases_arguments: Any
+) -> "Figure":
+
+    """Plot both arms of an interferometer: the height over the time since the start of the sequence.
+
+    The function calls numerical_phases with the given arguments and plots the two trajectories that it returns (upper arm black, lower arm red).
+    It needs matplotlib, which is imported only here.
+    Note (previous version): numerical_phases and its wrappers had the argument print_trajectory, which opened this plot (as a step plot) inside the calculation.
+
+    Args:
+        interferometer (Interferometer): Interferometer geometry.
+        initial_height (Decimal | float | int): Height of the atoms in m when the sequence starts.
+        initial_velocity (Decimal | float | int): Velocity of the atoms in m/s when the sequence starts.
+        show (bool): If True, the plot window is opened and the function returns after it is closed.
+        **numerical_phases_arguments: All other arguments of numerical_phases.
+
+    Returns:
+        matplotlib.figure.Figure: The figure with both trajectories, e.g. for figure.savefig.
+    """
+
+    import matplotlib.pyplot as mpl
+
+    phases = numerical_phases(
+        interferometer = interferometer,
+        initial_height = initial_height,
+        initial_velocity = initial_velocity,
+        **numerical_phases_arguments
+    )
+    upper_trajectory = phases[3]
+    lower_trajectory = phases[4]
+
+    """ Each entry of a trajectory is [height at the end of a step, length of the step, internal state during the step]. Both arms start at initial_height,
+    and the time at the end of a step is the sum of the step lengths up to it, counted from the start of the sequence. """
+    upper_times = [0.0]
+    upper_heights = [float(initial_height)]
+    upper_time = Decimal(0)
+    for step_index in range(len(upper_trajectory)):
+        upper_time += upper_trajectory[step_index][1]
+        upper_times.append(float(upper_time))
+        upper_heights.append(float(upper_trajectory[step_index][0]))
+
+    lower_times = [0.0]
+    lower_heights = [float(initial_height)]
+    lower_time = Decimal(0)
+    for step_index in range(len(lower_trajectory)):
+        lower_time += lower_trajectory[step_index][1]
+        lower_times.append(float(lower_time))
+        lower_heights.append(float(lower_trajectory[step_index][0]))
+
+    figure = mpl.figure()
+    axes = figure.add_subplot()
+    axes.set_xlabel("$t$ in s", size = 15)
+    axes.set_ylabel("$z$ in m", size = 15)
+    axes.plot(
+        upper_times,
+        upper_heights,
+        "-",
+        color = "black",
+        linewidth = 1,
+        label = "Upper arm"
+    )
+    axes.plot(
+        lower_times,
+        lower_heights,
+        "-",
+        color = "red",
+        linewidth = 1,
+        label = "Lower arm"
+    )
+    axes.legend()
+
+    if show:
+        mpl.show()
+
+    return figure
 
 
 # END OF FILE

@@ -113,11 +113,6 @@ def test_test_mass_without_heights_is_rejected():
         model_phi(h = Decimal(1), model = "homogeneous", absolute_time = Decimal(0), test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0))
 
 
-def test_only_tungsten_without_test_mass_is_zero():
-    assert model_phi(h = Decimal(1), model = "homogeneous", absolute_time = Decimal(0), only_tungsten = True) == 0
-    assert model_g(h = Decimal(1), model = "homogeneous", absolute_time = Decimal(0), only_tungsten = True) == 0
-
-
 def test_test_mass_potential_is_added():
     test_mass = TungstenTestMass(experiment = StanfordMassSimplified(), radial_distance = 0.0)
     with_mass = model_phi(h = Decimal("0.05"), model = "homogeneous", absolute_time = Decimal(0), test_mass = test_mass, tungsten_positions = [0.0])

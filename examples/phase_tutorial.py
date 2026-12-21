@@ -94,7 +94,8 @@ compare("Bragg MZI, T = 0.1 s", total(numerical_phases(interferometer = mach_zeh
 # %% 1b. The two arms of the interferometer
 
 """ The last two entries of numerical_phases are the trajectories of both arms: lists of [height, time step, internal state], with the height at the end of each time step.
-Both arms start at the launch height (here z = 0) at t = 0. """
+Both arms start at the launch height (here z = 0) at t = 0. We plot them by hand here. The function plot_trajectories (from phase import plot_trajectories) takes the
+same arguments as numerical_phases and gives such a plot in one call. """
 
 figure, axes = plt.subplots()
 for arm, color, label in ((phases[3], "black", "upper arm"), (phases[4], "tab:red", "lower arm")):
